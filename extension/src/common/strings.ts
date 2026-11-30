@@ -22,7 +22,8 @@ export const STRINGS: Record<string, { en: string; de: string }> = {
   statusConnecting: { en: "Connecting…", de: "Verbinde …" },
   statusDisconnected: { en: "Not connected", de: "Getrennt" },
   statusPairing: { en: "Pairing required", de: "Kopplung nötig" },
-  startHelp: { en: "The bridge is not reachable on port $1. Start pi with the bridge loaded; the panel reconnects automatically:", de: "Die Bridge ist auf Port $1 nicht erreichbar. Starten Sie pi mit geladener Bridge; das Panel verbindet sich automatisch neu:" },
+  startHelp: { en: "The bridge is not reachable at $1. Start pi with the bridge loaded; the panel reconnects automatically:", de: "Die Bridge ist unter $1 nicht erreichbar. Starten Sie pi mit geladener Bridge; das Panel verbindet sich automatisch neu:" },
+  remoteHostPanelWarning: { en: "Unencrypted connection to $1: pairing code, token and page content travel in clear text. Use only over a VPN, Tailscale or an SSH tunnel.", de: "Unverschlüsselte Verbindung zu $1: Kopplungscode, Token und Seiteninhalte laufen im Klartext. Nur über VPN, Tailscale oder einen SSH-Tunnel verwenden." },
   pairHelp: { en: "In pi, run /browser pair and enter the 6-digit code here.", de: "Führen Sie in pi /browser pair aus und geben Sie den 6-stelligen Code hier ein." },
   pairAgain: { en: "The pairing is no longer valid. Run /browser pair in pi and enter the new code.", de: "Die Kopplung ist nicht mehr gültig. Führen Sie in pi /browser pair aus und geben Sie den neuen Code ein." },
   pairCode: { en: "Pairing code", de: "Kopplungscode" },
@@ -105,7 +106,11 @@ export const STRINGS: Record<string, { en: string; de: string }> = {
 
   // options
   optConnection: { en: "Connection", de: "Verbindung" },
-  optPort: { en: "Bridge port (127.0.0.1)", de: "Bridge-Port (127.0.0.1)" },
+  optHost: { en: "Bridge host", de: "Bridge-Host" },
+  optHostHint: { en: "Hostname, IPv4 or IPv6 address without scheme or port. Default 127.0.0.1 (this computer only).", de: "Hostname, IPv4- oder IPv6-Adresse ohne Schema und Port. Standard 127.0.0.1 (nur dieser Rechner)." },
+  optHostInvalid: { en: "Not a valid host. Using $1.", de: "Kein gültiger Host. Es wird $1 verwendet." },
+  optHostRemoteWarning: { en: "Warning: the connection to a host other than this computer is unencrypted HTTP. The pairing code, the access token and all page content travel in clear text. Use this only over a VPN, Tailscale or an SSH tunnel.", de: "Warnung: Die Verbindung zu einem anderen Host als diesem Rechner ist unverschlüsseltes HTTP. Kopplungscode, Zugriffstoken und alle Seiteninhalte laufen im Klartext. Nur über VPN, Tailscale oder einen SSH-Tunnel verwenden." },
+  optPort: { en: "Bridge port", de: "Bridge-Port" },
   pairingRemoved: { en: "Pairing removed. Pair again from the side panel.", de: "Kopplung entfernt. Koppeln Sie erneut im Seitenpanel." },
   optPermissions: { en: "Permissions and domains", de: "Berechtigungen und Domains" },
   allowedDomains: { en: "Allowed domains", de: "Erlaubte Domains" },

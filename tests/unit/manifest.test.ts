@@ -29,7 +29,7 @@ describe("manifest (section 4)", () => {
     expect(m.storage.managed_schema).toBe("managed-schema.json");
     const f = path.resolve(__dirname, "../../extension/public/managed-schema.json");
     const schema = JSON.parse(fs.readFileSync(f, "utf8"));
-    for (const k of ["bridgePort", "blockedDomains", "allowedDomains", "alwaysAskDomains", "permissionMode", "javascriptToolEnabled"]) expect(schema.properties[k]).toBeTruthy();
+    for (const k of ["bridgeHost", "bridgePort", "blockedDomains", "allowedDomains", "alwaysAskDomains", "permissionMode", "javascriptToolEnabled"]) expect(schema.properties[k]).toBeTruthy();
   });
   it("4.3: permissions exactly as required; nothing from the original that is not needed", () => {
     expect([...m.permissions].sort()).toEqual(["activeTab", "alarms", "debugger", "downloads", "notifications", "offscreen", "scripting", "sidePanel", "storage", "tabGroups", "tabs", "unlimitedStorage", "webNavigation"]);

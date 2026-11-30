@@ -1,6 +1,7 @@
 @import "../common/theme.css";
 main { max-width: 860px; margin: 0 auto; padding: 24px 20px 60px; }
 h1 { font-size: 22px; } h2 { font-size: 17px; margin: 28px 0 10px; border-bottom: 1px solid var(--line); padding-bottom: 6px; } h3 { font-size: 14px; }
+.warnbox { color: var(--warn); border: 1px solid var(--warn); border-radius: 8px; padding: 8px 10px; font-weight: 600; }
 .saved { color: var(--ok); font-size: 13px; font-weight: 400; }
 .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
 .field input, .field select, .field textarea, .row input { padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); width: 100%; }

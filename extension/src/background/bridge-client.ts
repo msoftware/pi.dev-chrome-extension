@@ -2,7 +2,7 @@
  * HTTP + SSE client for pi-browser-bridge. The service worker owns the only connection (architecture section 2).
  * Reconnects with exponential backoff 1 s .. 30 s (NFA-05) and resumes with Last-Event-ID (API-10).
  */
-import type { BridgeEvent } from "@pi-browser/shared";
+import { bridgeBaseUrl, type BridgeEvent } from "@pi-browser/shared";
 import { getAuth, getSettings, setAuth } from "../common/storage";
 import type { BridgeStatus } from "../common/messages";
 
@@ -42,7 +42,7 @@ export class BridgeClient {
 
   async baseUrl(): Promise<string> {
     const s = await getSettings();
-    return `http://127.0.0.1:${s.port}`;
+    return bridgeBaseUrl(s.host, s.port);
   }
 
   async request<T = any>(method: string, path: string, body?: unknown, opts: { auth?: boolean; signal?: AbortSignal } = {}): Promise<T> {

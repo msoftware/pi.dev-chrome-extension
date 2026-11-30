@@ -4,6 +4,7 @@ import { t } from "../common/i18n";
 import { clearAll, listAudit, type AuditRecord } from "../common/idb";
 import { DEFAULT_SETTINGS, getSettings, saveSettings, getShortcuts, setShortcuts, setAuth, type Resolved, type Settings, type Shortcut } from "../common/storage";
 import { nextRun, paramsOf } from "../background/shortcuts";
+import { DEFAULT_HOST, isLoopbackHost, normalizeHost } from "@pi-browser/shared";
 
 const COLORS: chrome.tabGroups.ColorEnum[] = ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"];
 
@@ -25,6 +26,44 @@ function Lines({ label, value, onChange, locked, hint }: { label: string; value:
         <small className="muted">
           {t("policyAdds")}: {locked.join(", ")}
         </small>
+      )}
+    </label>
+  );
+}
+
+/** Bridge host field: saved on blur/Enter only, so typing does not reconnect on every keystroke. */
+function HostField({ value, locked, onSave }: { value: string; locked: boolean; onSave: (host: string) => void }) {
+  const [text, setText] = useState(value);
+  const [invalid, setInvalid] = useState(false);
+  useEffect(() => setText(value), [value]);
+  const commit = () => {
+    const host = normalizeHost(text);
+    setInvalid(host === null);
+    const next = host ?? DEFAULT_HOST;
+    setText(next);
+    if (next !== value) onSave(next);
+  };
+  return (
+    <label className="field">
+      <span>{t("optHost")}</span>
+      <small className="muted">{t("optHostHint")}</small>
+      <input
+        type="text"
+        data-testid="opt-host"
+        value={text}
+        spellCheck={false}
+        autoComplete="off"
+        disabled={locked}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && commit()}
+      />
+      {locked && <small className="muted">{t("lockedByPolicy")}</small>}
+      {invalid && <small className="muted" role="status">{t("optHostInvalid", DEFAULT_HOST)}</small>}
+      {!isLoopbackHost(value) && (
+        <p className="warnbox" role="alert" data-testid="opt-host-warning">
+          {t("optHostRemoteWarning")}
+        </p>
       )}
     </label>
   );
@@ -89,6 +128,7 @@ export function OptionsApp() {
 
       <section>
         <h2>{t("optConnection")}</h2>
+        <HostField value={s.host} locked={!!p.bridgeHost} onSave={(host) => update({ host })} />
         <label className="field">
           <span>{t("optPort")}</span>
           <input type="number" min={1} max={65535} value={s.port} disabled={!!p.bridgePort} onChange={(e) => update({ port: Number(e.target.value) || DEFAULT_SETTINGS.port })} />

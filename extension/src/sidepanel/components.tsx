@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ApprovalRequest, StatusInfo, ToolLogEntry } from "../common/messages";
-import type { ModelsResponse, PermissionMode } from "@pi-browser/shared/protocol";
+import { DEFAULT_HOST, DEFAULT_PORT, type ModelsResponse, type PermissionMode } from "@pi-browser/shared/protocol";
+import { formatHostForUrl, isLoopbackHost } from "@pi-browser/shared/host";
 import { getShot } from "../common/idb";
 import { getShortcuts, type Shortcut } from "../common/storage";
 import { t } from "../common/i18n";
@@ -29,8 +30,13 @@ export function ConnectionBar({ status, paired, onPair, onUnpair }: { status: St
       </div>
       {state === "disconnected" && (
         <p className="help" data-testid="startup-help">
-          {t("startHelp", String(status?.port ?? 47823))}
+          {t("startHelp", `${formatHostForUrl(status?.host ?? DEFAULT_HOST)}:${status?.port ?? DEFAULT_PORT}`)}
           <code>pi -e pi-browser-bridge</code>
+        </p>
+      )}
+      {status?.host && !isLoopbackHost(status.host) && (
+        <p className="help warn" role="alert" data-testid="remote-host-warning">
+          {t("remoteHostPanelWarning", formatHostForUrl(status.host))}
         </p>
       )}
       {needPair && (

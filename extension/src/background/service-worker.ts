@@ -63,6 +63,7 @@ async function statusInfo(): Promise<{ status: StatusInfo; paired: boolean }> {
     paired,
     status: {
       bridge: bridge.status,
+      host: s.host,
       port: s.port,
       model: bridge.health.model ?? null,
       piVersion: bridge.health.piVersion,
@@ -529,14 +530,16 @@ chrome.storage.onChanged.addListener((changes, area) => {
     void broadcastStatus();
     if (changes.settings) {
       void syncToolConfig();
-      const o = changes.settings.oldValue?.port;
-      const n = changes.settings.newValue?.port;
-      if (o !== n) bridge.restart(); // only a changed port needs a new connection
+      const o = changes.settings.oldValue;
+      const n = changes.settings.newValue;
+      // only a changed address (host or port) needs a new connection
+      if (o?.port !== n?.port || o?.host !== n?.host) bridge.restart();
     }
   }
   if (area === "managed") {
     perms.invalidate();
     void broadcastStatus();
+    if (changes.bridgeHost || changes.bridgePort) bridge.restart(); // policy moved the bridge address
   }
   if (area === "local" && changes.shortcuts) void scheduleAll();
 });

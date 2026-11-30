@@ -54,7 +54,15 @@
     "message": "Kopplung nötig"
   },
   "startHelp": {
-    "message": "Die Bridge ist auf Port $P1$ nicht erreichbar. Starten Sie pi mit geladener Bridge; das Panel verbindet sich automatisch neu:",
+    "message": "Die Bridge ist unter $P1$ nicht erreichbar. Starten Sie pi mit geladener Bridge; das Panel verbindet sich automatisch neu:",
+    "placeholders": {
+      "P1": {
+        "content": "$1"
+      }
+    }
+  },
+  "remoteHostPanelWarning": {
+    "message": "Unverschlüsselte Verbindung zu $P1$: Kopplungscode, Token und Seiteninhalte laufen im Klartext. Nur über VPN, Tailscale oder einen SSH-Tunnel verwenden.",
     "placeholders": {
       "P1": {
         "content": "$1"
@@ -299,8 +307,25 @@
   "optConnection": {
     "message": "Verbindung"
   },
+  "optHost": {
+    "message": "Bridge-Host"
+  },
+  "optHostHint": {
+    "message": "Hostname, IPv4- oder IPv6-Adresse ohne Schema und Port. Standard 127.0.0.1 (nur dieser Rechner)."
+  },
+  "optHostInvalid": {
+    "message": "Kein gültiger Host. Es wird $P1$ verwendet.",
+    "placeholders": {
+      "P1": {
+        "content": "$1"
+      }
+    }
+  },
+  "optHostRemoteWarning": {
+    "message": "Warnung: Die Verbindung zu einem anderen Host als diesem Rechner ist unverschlüsseltes HTTP. Kopplungscode, Zugriffstoken und alle Seiteninhalte laufen im Klartext. Nur über VPN, Tailscale oder einen SSH-Tunnel verwenden."
+  },
   "optPort": {
-    "message": "Bridge-Port (127.0.0.1)"
+    "message": "Bridge-Port"
   },
   "pairingRemoved": {
     "message": "Kopplung entfernt. Koppeln Sie erneut im Seitenpanel."
