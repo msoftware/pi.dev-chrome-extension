@@ -20,7 +20,10 @@ function all(name: string, short: string): string[] {
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
   console.log(`pi-browser-host: run a pi session for the Browser Agent side panel (panel-led mode)
 
-Usage: pi-browser-host [--cwd <dir>] [--browser-port <port>] [--provider <p> --model <m>] [-e <extension.ts>]... [--no-session]
+Usage: pi-browser-host [--cwd <dir>] [--browser-host <address>] [--browser-port <port>] [--provider <p> --model <m>] [-e <extension.ts>]... [--no-session]
+
+--browser-host defaults to 127.0.0.1. Any other address (e.g. 0.0.0.0 with "allowedHosts" in
+~/.pi/agent/browser-bridge.json) serves clear-text HTTP: use it only over a VPN, Tailscale or an SSH tunnel.
 
 The panel pairs with the 6-digit code printed at start. Stop with Ctrl+C.`);
   process.exit(0);
@@ -29,6 +32,7 @@ The panel pairs with the 6-digit code printed at start. Stop with Ctrl+C.`);
 const host = await startHost({
   cwd: path.resolve(arg("cwd") ?? process.cwd()),
   port: arg("browser-port") ? Number(arg("browser-port")) : undefined,
+  host: arg("browser-host"),
   provider: arg("provider"),
   model: arg("model"),
   extensions: all("extension", "e"),

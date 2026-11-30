@@ -16,6 +16,8 @@ import { createBridgeExtension } from "pi-browser-bridge";
 export interface HostOptions {
   cwd: string;
   port?: number;
+  /** Bind address of the bridge (--browser-host); default 127.0.0.1. */
+  host?: string;
   provider?: string;
   model?: string;
   /** Extra extension files to load next to the bridge. */
@@ -62,6 +64,7 @@ export async function startHost(opts: HostOptions): Promise<Host> {
 
   const extensionFlagValues = new Map<string, boolean | string>();
   if (opts.port) extensionFlagValues.set("browser-port", String(opts.port));
+  if (opts.host) extensionFlagValues.set("browser-host", opts.host);
 
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd, sessionManager, sessionStartEvent }) => {
     const services = await createAgentSessionServices({
