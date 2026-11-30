@@ -11,7 +11,9 @@ import {
   SYSTEM_PROMPT_SECTION,
   TOOL_DEFS,
   TOOL_NAMES,
+  bridgeBaseUrl,
   deadlineFor,
+  isLoopbackHost,
   formatTabContext,
   type ContentBlock,
   type ConfigBody,
@@ -23,7 +25,7 @@ import {
   type ToolRequest,
   type ToolResult,
 } from "@pi-browser/shared";
-import { resolveConfig, type ResolvedConfig } from "./config";
+import { remoteWarning, resolveConfig, type ResolvedConfig } from "./config";
 import { formatMatches, pickHelperModel, runFind, runReview } from "./find";
 import { Logger } from "./logger";
 import { BridgeServer, HttpError } from "./server";
@@ -49,6 +51,7 @@ const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "ma
 export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFactory {
   return function piBrowserBridge(pi: ExtensionAPI) {
     pi.registerFlag("browser-port", { description: "Port of the pi-browser-bridge HTTP server (default 47823)", type: "string" });
+    pi.registerFlag("browser-host", { description: "Address the pi-browser-bridge HTTP server binds to (default 127.0.0.1; anything else is clear-text HTTP)", type: "string" });
 
     const tokens = new TokenStore(options.tokenFile);
     const log = new Logger(false);
@@ -249,10 +252,13 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
     // ---- lifecycle ---------------------------------------------------------------------------------------------------------
     async function startServer(c: ExtensionContext) {
       if (server) return;
-      cfg = resolveConfig(pi.getFlag("browser-port"));
+      cfg = resolveConfig(pi.getFlag("browser-port"), pi.getFlag("browser-host"));
       log.setEnabled(cfg.debug);
+      for (const w of cfg.warnings) notify(c, `pi-browser-bridge: ${w}`, "warning");
       const s = new BridgeServer({
         port: cfg.port,
+        host: cfg.host,
+        allowedHosts: cfg.allowedHosts,
         extensionIds: cfg.extensionIds,
         tokens,
         log,
@@ -303,8 +309,15 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
         await s.start();
         server = s;
         startError = null;
+        const remote = remoteWarning(s);
+        if (remote) notify(c, remote, "warning");
       } catch (e: any) {
-        startError = e?.code === "EADDRINUSE" ? `Port ${cfg.port} is in use (another pi instance?). Use --browser-port.` : String(e?.message ?? e);
+        startError =
+          e?.code === "EADDRINUSE"
+            ? `Port ${cfg.port} is in use (another pi instance?). Use --browser-port.`
+            : e?.code === "EADDRNOTAVAIL"
+              ? `Address ${cfg.host} is not available on this machine. Check --browser-host / "host".`
+              : String(e?.message ?? e);
         notify(c, `pi-browser-bridge: ${startError}`, "error");
       }
     }
@@ -404,7 +417,8 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
             const code = tokens.activeCode();
             const devices = tokens.listDevices();
             const lines = [
-              server ? `Bridge listening on http://127.0.0.1:${server.port}` : `Bridge not running${startError ? `: ${startError}` : ""}`,
+              server ? `Bridge listening on ${bridgeBaseUrl(server.host, server.port)}` : `Bridge not running${startError ? `: ${startError}` : ""}`,
+              ...(server && !isLoopbackHost(server.host) ? [`Accepted Host names: ${server.allowedHostNames.join(", ")}  (clear-text HTTP, use only over VPN/Tailscale/SSH tunnel)`] : []),
               `Browser stream: ${server?.connected ? "connected" : "not connected"}`,
               `Paired browsers: ${devices.length ? devices.map((d) => `${d.label} (${d.id})`).join(", ") : "none"}`,
               `Tools: ${toolsOff ? "off" : "on"}  Mode: ${permissionMode}`,
