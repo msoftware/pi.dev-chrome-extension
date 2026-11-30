@@ -35,8 +35,12 @@ export default defineManifest({
   ],
   options_ui: { page: "options.html", open_in_tab: true },
   storage: { managed_schema: "managed-schema.json" },
-  // EXT-11: no remote code, no telemetry; connections only to the local bridge.
+  // EXT-11: no remote code, no telemetry. connect-src allows plain http to any host and port because the bridge host
+  // is configurable (Tailscale/VPN address, IPv6 literal). CSP host-sources cannot express "this one user-chosen
+  // address" or IPv6 literals, so "http://*:*" is the narrowest form that works; it adds no https:, ws: or other
+  // scheme, and script-src stays 'self'. Which host is contacted is decided by the code (bridgeBaseUrl), not by the
+  // page, and the bridge still requires the extension Origin plus a bearer token. See docs/DECISIONS.md.
   content_security_policy: {
-    extension_pages: "script-src 'self'; object-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*",
+    extension_pages: "script-src 'self'; object-src 'self'; connect-src 'self' http://*:*",
   },
 } as any);

@@ -83,10 +83,11 @@ export class FakePi {
   private n = 0;
   sessionId = "s_test";
 
-  async start(port = 0) {
+  async start(port = 0, bind: { host?: string; allowedHosts?: string[] } = {}) {
     this.tokens = new TokenStore(path.join(this.tmp, "tokens.json"));
     this.server = new BridgeServer({
       port,
+      ...bind,
       extensionId: EXTENSION_ID,
       tokens: this.tokens,
       log: new Logger(false),
