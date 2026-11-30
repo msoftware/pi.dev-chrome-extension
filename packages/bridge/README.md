@@ -22,7 +22,7 @@ Commands: `/browser` (status), `/browser pair`, `/browser revoke [id]`, `/browse
 
 ## Chrome extension
 
-Install the extension from the Chrome Web Store (link in the project README) or load the zip from the GitHub release: <https://github.com/msoftware/pi.dev-chrome-extension/releases>. The bridge only accepts requests from the extension's fixed ID, addressed to `127.0.0.1`/`localhost` (or a host you allowed explicitly), with a bearer token you obtained by pairing – web pages can never reach it.
+Install the extension from the [Chrome Web Store](https://chromewebstore.google.com/detail/kkkejmcjfgbmfpbefbpfdmkciaopeegh) or load the zip from the GitHub release: <https://github.com/msoftware/pi.dev-chrome-extension/releases>. The bridge only accepts requests from the extension's known IDs (the fixed development ID `omfoefeoobddgdfoichknkcidfoippih` and the Chrome Web Store ID `kkkejmcjfgbmfpbefbpfdmkciaopeegh`), addressed to `127.0.0.1`/`localhost` (or a host you allowed explicitly), with a bearer token you obtained by pairing – web pages can never reach it.
 
 ## Configuration
 

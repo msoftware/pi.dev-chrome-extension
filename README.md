@@ -36,7 +36,7 @@ Eine Chrome-Erweiterung („der Arm“), die einen lokal laufenden [pi](https://
 ```bash
 pi install npm:pi-browser-bridge          # pi-Seite (Paket auf https://pi.dev/packages)
 ```
-Chrome-Erweiterung: aus dem Chrome Web Store (Link folgt nach Veröffentlichung) oder den Zip `browser-agent-<version>-unpacked.zip` aus den [GitHub Releases](https://github.com/msoftware/pi.dev-chrome-extension/releases) entpacken und unter `chrome://extensions` → „Entpackte Erweiterung laden“. Danach in pi `/browser pair`.
+Chrome-Erweiterung: aus dem [Chrome Web Store](https://chromewebstore.google.com/detail/kkkejmcjfgbmfpbefbpfdmkciaopeegh) oder den Zip `browser-agent-<version>-unpacked.zip` aus den [GitHub Releases](https://github.com/msoftware/pi.dev-chrome-extension/releases) entpacken und unter `chrome://extensions` → „Entpackte Erweiterung laden“. Danach in pi `/browser pair`.
 Wer die Veröffentlichung selbst durchführt, findet alles in [publish.md](publish.md).
 
 ## Schnellstart
@@ -50,7 +50,7 @@ npm run bundle:bridge    # optional: packages/bridge/dist/index.js (eigenständi
 ```
 
 1. **Erweiterung laden:** `chrome://extensions` → Entwicklermodus → „Entpackte Erweiterung laden“ → `extension/dist`.
-   Die Erweiterungs-ID ist durch den festen `key` im Manifest immer `omfoefeoobddgdfoichknkcidfoippih` (EXT-04); die Bridge prüft genau diese ID.
+   Die Erweiterungs-ID ist durch den festen `key` im Manifest immer `omfoefeoobddgdfoichknkcidfoippih` (EXT-04). Die Bridge akzeptiert genau diese ID und die ID der Store-Version, `kkkejmcjfgbmfpbefbpfdmkciaopeegh`.
 2. **Terminal-geführt (API-01, empfohlen):** pi mit geladener Bridge starten
 
    ```bash

@@ -8,6 +8,8 @@ export const EXTENSION_ID = "omfoefeoobddgdfoichknkcidfoippih";
  * the manifest "key"). After the first store upload, add the ID here (or users add it as "extensionIds" in
  * ~/.pi/agent/browser-bridge.json) so the bridge accepts that build. See publish.md.
  */
-export const STORE_EXTENSION_IDS: string[] = [];
+export const STORE_EXTENSION_IDS: string[] = [
+  "kkkejmcjfgbmfpbefbpfdmkciaopeegh", // Chrome Web Store: Browser Agent for pi
+];
 
 export const KNOWN_EXTENSION_IDS: string[] = [EXTENSION_ID, ...STORE_EXTENSION_IDS];

@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { remoteWarning, resolveConfig } from "../../packages/bridge/src/config";
+import { EXTENSION_ID, KNOWN_EXTENSION_IDS, STORE_EXTENSION_IDS } from "@pi-browser/shared";
+
+describe("bridge config: accepted extension IDs (API-08)", () => {
+  it("accepts the fixed development ID and the Chrome Web Store build by default", () => {
+    expect(STORE_EXTENSION_IDS).toEqual(["kkkejmcjfgbmfpbefbpfdmkciaopeegh"]);
+    for (const id of KNOWN_EXTENSION_IDS) expect(id).toMatch(/^[a-p]{32}$/);
+    const c = resolveConfig(undefined, undefined, {});
+    expect(c.extensionIds).toEqual([EXTENSION_ID, "kkkejmcjfgbmfpbefbpfdmkciaopeegh"]);
+  });
+  it("extra IDs from the config file are added, not replacing the built-in ones", () => {
+    const c = resolveConfig(undefined, undefined, { extensionIds: ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] });
+    expect(c.extensionIds).toEqual([EXTENSION_ID, "kkkejmcjfgbmfpbefbpfdmkciaopeegh", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
+  });
+});
 
 describe("bridge config: host and allowedHosts (API-04)", () => {
   it("defaults to loopback with no extra Host names", () => {
