@@ -60,10 +60,16 @@ test("Escape cancels a picker without attaching anything", async () => {
 
 test("status bar after a run; Hide keeps it away for the group until a new task starts (section 12, IND-03)", async () => {
   const { PNG } = await import("pngjs");
-  const dark = async () => {
-    const png = PNG.sync.read(await page.screenshot({ clip: { x: 432, y: 766, width: 1, height: 1 } }));
-    return png.data[0] < 80; // the bar is near-black, the page white
+  // The bar is centred and its width follows the UI language, so a single pixel may land on its text.
+  // Scan a horizontal strip through its middle instead: the bar is near-black, the page white there.
+  const STRIP = { x: 200, y: 766, width: 800, height: 1 };
+  const darkColumns = async () => {
+    const png = PNG.sync.read(await page.screenshot({ clip: STRIP }));
+    const xs: number[] = [];
+    for (let x = 0; x < png.width; x++) if (png.data[x * 4] < 80) xs.push(STRIP.x + x);
+    return xs;
   };
+  const dark = async () => (await darkColumns()).length > 100;
   await panel.getByTestId("input").fill("start the session group"); // the first prompt creates the tab group
   await panel.getByTestId("send").click();
   await page.bringToFront();
@@ -71,7 +77,9 @@ test("status bar after a run; Hide keeps it away for the group until a new task 
   await new Promise((r) => setTimeout(r, 400));
   env.pi.emit({ type: "run_state", state: "settled" });
   await expectEventually(dark, 6000, "status bar visible");
-  await page.mouse.click(745, 766); // "Hide"
+  // "Hide" is the last (ghost) button at the right end of the bar, whatever its label length
+  const right = Math.max(...(await darkColumns()));
+  await page.mouse.click(right - 30, STRIP.y);
   await expectEventually(async () => !(await dark()), 4000, "status bar hidden");
   env.pi.emit({ type: "run_state", state: "started" }); // a new task: indicators come back, then the bar
   await new Promise((r) => setTimeout(r, 400));

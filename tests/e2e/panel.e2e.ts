@@ -110,7 +110,7 @@ test("terminal-led mode: prompts and tool calls from the terminal show up (UI-17
   env.pi.emit({ type: "tool_activity", phase: "start", toolCallId: "t1", toolName: "bash", summary: "npm run build" });
   env.pi.emit({ type: "tool_activity", phase: "end", toolCallId: "t1", toolName: "bash", summary: "", isError: false });
   await expect(panel.getByText("run the build from the terminal")).toBeVisible();
-  await expect(panel.getByText("from terminal")).toBeVisible();
+  await expect(panel.getByText(/^(from terminal|vom Terminal)$/)).toBeVisible();
   const row = panel.locator(".tool.activity").last();
   await expect(row).toContainText("bash");
   await expect(row).toContainText("npm run build");
