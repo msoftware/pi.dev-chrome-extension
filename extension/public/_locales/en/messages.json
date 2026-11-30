@@ -54,7 +54,15 @@
     "message": "Pairing required"
   },
   "startHelp": {
-    "message": "The bridge is not reachable on port $P1$. Start pi with the bridge loaded; the panel reconnects automatically:",
+    "message": "The bridge is not reachable at $P1$. Start pi with the bridge loaded; the panel reconnects automatically:",
+    "placeholders": {
+      "P1": {
+        "content": "$1"
+      }
+    }
+  },
+  "remoteHostPanelWarning": {
+    "message": "Unencrypted connection to $P1$: pairing code, token and page content travel in clear text. Use only over a VPN, Tailscale or an SSH tunnel.",
     "placeholders": {
       "P1": {
         "content": "$1"
@@ -299,8 +307,25 @@
   "optConnection": {
     "message": "Connection"
   },
+  "optHost": {
+    "message": "Bridge host"
+  },
+  "optHostHint": {
+    "message": "Hostname, IPv4 or IPv6 address without scheme or port. Default 127.0.0.1 (this computer only)."
+  },
+  "optHostInvalid": {
+    "message": "Not a valid host. Using $P1$.",
+    "placeholders": {
+      "P1": {
+        "content": "$1"
+      }
+    }
+  },
+  "optHostRemoteWarning": {
+    "message": "Warning: the connection to a host other than this computer is unencrypted HTTP. The pairing code, the access token and all page content travel in clear text. Use this only over a VPN, Tailscale or an SSH tunnel."
+  },
   "optPort": {
-    "message": "Bridge port (127.0.0.1)"
+    "message": "Bridge port"
   },
   "pairingRemoved": {
     "message": "Pairing removed. Pair again from the side panel."

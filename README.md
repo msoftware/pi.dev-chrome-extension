@@ -2,7 +2,7 @@
 
 Eine Chrome-Erweiterung („der Arm“), die einen lokal laufenden [pi](https://pi.dev)-Coding-Agenten („das Gehirn“) den Browser sehen und bedienen lässt – im Verhalten und Bedienerlebnis wie „Claude in Chrome“, aber ohne Anthropic-Backend: Modellaufrufe, Planung und Entscheidung liegen vollständig in pi. Umgesetzt nach dem *Anforderungsdokument: Browser-Agent-Erweiterung für Chrome mit lokalem pi-Agent* (16. Okt. 2026).
 
-> **Clean-Room.** Nachgebaut wurde beobachtbares Verhalten, nicht Code. Quelltext, Systemprompts, Werkzeugbeschreibungen, Icons und Texte sind eigene Arbeit (MIT, siehe [LICENSE](LICENSE) und [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Es gibt keine Telemetrie und keine Verbindung außer zur lokalen Bridge.
+> **Clean-Room.** Nachgebaut wurde beobachtbares Verhalten, nicht Code. Quelltext, Systemprompts, Werkzeugbeschreibungen, Icons und Texte sind eigene Arbeit (MIT, siehe [LICENSE](LICENSE) und [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Es gibt keine Telemetrie und keine Verbindung außer zur Bridge (standardmäßig lokal, optional unter einer selbst eingetragenen Adresse).
 
 ```
  Chrome-Erweiterung                          pi-Prozess (lokal)
@@ -76,7 +76,16 @@ npm run bundle:bridge    # optional: packages/bridge/dist/index.js (eigenständi
 | `/browser tools on\|off` | Browser-Werkzeuge aktivieren/deaktivieren, ohne die Verbindung zu trennen (API-18) |
 | `/browser new` | Neue Sitzung (im Panel: „＋“) |
 
-Konfiguration der Bridge: Flag `--browser-port`, Datei `~/.pi/agent/browser-bridge.json` (`port`, `helperModel`, `disabledTools`, `uploadRoots`, `extensionId`, `debug`). Log: `~/.pi/agent/logs/browser-bridge.log` (nur mit `debug`, NFA-14).
+Konfiguration der Bridge (Reihenfolge jeweils Flag > Datei > Standard):
+
+| Einstellung | Flag | `~/.pi/agent/browser-bridge.json` | Standard |
+|---|---|---|---|
+| Port | `--browser-port <port>` | `port` | `47823` |
+| Bind-Adresse | `--browser-host <adresse>` | `host` | `127.0.0.1` (nur Loopback) |
+| Zusätzlich erlaubte Host-Namen (Host-Header, API-08) | – | `allowedHosts` (Liste) | leer; `127.0.0.1` und `localhost` sind immer erlaubt |
+| Hilfsmodell, gesperrte Werkzeuge, Upload-Ordner, weitere Erweiterungs-IDs, Debug | – | `helperModel`, `disabledTools`, `uploadRoots`, `extensionId(s)`, `debug` | – |
+
+Log: `~/.pi/agent/logs/browser-bridge.log` (nur mit `debug`, NFA-14). Bridge auf einem anderen Rechner: siehe [unten](#bridge-auf-anderem-rechner--in-einer-sandbox).
 
 ## Bedienung im Überblick
 
@@ -85,7 +94,7 @@ Konfiguration der Bridge: Flag `--browser-port`, Datei `~/.pi/agent/browser-brid
 * **Sicherheitsprüfung (SEC-08):** Vor jeder verändernden Aktion und jedem Screenshot wird der Tab erneut geprüft. Ist er seit der Freigabe auf eine andere Domain gewechselt (auch per Weiterleitung während eines Klicks), geschieht nichts.
 * **Prompt-Injection (SEC-11/12):** Seiteninhalte stehen in `<page_content source="…">`; der Prompt-Abschnitt der Bridge sagt dem Modell, dass sie Daten sind, und verlangt Rückfrage bei Käufen, Zahlungen, Nachrichten, Löschen und Bedingungen.
 * **Protokoll (SEC-14):** Jeder Werkzeugaufruf wird lokal protokolliert (30 Tage), Ansicht und Export (JSON/CSV) in den Einstellungen.
-* **Datenschutz (NFA-07/08/09):** Nichts verlässt den Rechner außer an die lokale Bridge; Modellaufrufe macht ausschließlich pi mit dem dort konfigurierten Anbieter. „Alle Daten löschen“ in den Einstellungen.
+* **Datenschutz (NFA-07/08/09):** Die Erweiterung spricht nur mit der Bridge – standardmäßig auf diesem Rechner (`127.0.0.1`), auf ausdrücklichen Wunsch unter einer selbst eingetragenen Adresse (VPN/Tailscale, siehe unten). Modellaufrufe macht ausschließlich pi mit dem dort konfigurierten Anbieter. „Alle Daten löschen“ in den Einstellungen.
 
 ### `javascript_tool` – Ausgabefilter sind nur Heuristik (JS-08)
 
@@ -93,13 +102,41 @@ Das Werkzeug führt beliebigen Code im Seitenkontext aus und ist deshalb abschal
 
 ### Unternehmensrichtlinien (EXT-05)
 
-`storage.managed_schema` erlaubt per Chrome-Richtlinie: `bridgePort`, `blockedDomains`, `allowedDomains`, `alwaysAskDomains`, `permissionMode`, `javascriptToolEnabled`. Richtlinien gehen Nutzereinstellungen vor; die Einstellungsseite zeigt gesperrte Felder an.
+`storage.managed_schema` erlaubt per Chrome-Richtlinie: `bridgeHost`, `bridgePort`, `blockedDomains`, `allowedDomains`, `alwaysAskDomains`, `permissionMode`, `javascriptToolEnabled`. Richtlinien gehen Nutzereinstellungen vor; die Einstellungsseite zeigt gesperrte Felder an.
+
+### Bridge auf anderem Rechner / in einer Sandbox
+
+Läuft pi in einer Agent-Sandbox, einer VM oder auf einem anderen Rechner, kann die Erweiterung die Bridge unter einer eingetragenen Adresse erreichen. **Standardmäßig ist das aus**; ohne Konfiguration bindet die Bridge nur an `127.0.0.1`.
+
+> **Achtung: Die Verbindung ist unverschlüsseltes HTTP.** Kopplungscode, Bearer-Token und alle Seiteninhalte (Text, Screenshots, Formularwerte) laufen im Klartext. Nur über ein vertrauenswürdiges, verschlüsseltes Netz verwenden (WireGuard/VPN, Tailscale), nie im offenen WLAN oder über das Internet. Bridge und Erweiterung zeigen bei jeder Nicht-Loopback-Adresse eine Warnung.
+
+**Sichere Alternative ohne diese Option: SSH-Tunnel.** Bridge und Erweiterung bleiben auf `127.0.0.1`; SSH transportiert verschlüsselt:
+
+```bash
+ssh -N -L 47823:127.0.0.1:47823 nutzer@sandbox-rechner   # auf dem Rechner mit Chrome
+```
+
+Wenn ein Tunnel nicht geht (z. B. Tailscale ohne SSH-Zugang):
+
+1. Auf dem pi-Rechner an die VPN-Adresse oder an alle Schnittstellen binden und die Adresse(n) erlauben, unter denen der Browser die Bridge erreicht:
+   ```bash
+   pi --browser-host 0.0.0.0 --browser-port 47823      # oder: pi-browser-host --browser-host 0.0.0.0
+   ```
+   `~/.pi/agent/browser-bridge.json`:
+   ```json
+   { "host": "0.0.0.0", "allowedHosts": ["100.101.102.103", "sandbox.tailnet-name.ts.net"] }
+   ```
+   Besser als `0.0.0.0` ist die konkrete VPN-Adresse (`--browser-host 100.101.102.103`); sie gilt dann automatisch als erlaubter Host-Name. Bei `0.0.0.0`/`::` muss `allowedHosts` die Adressen nennen, sonst weist die Bridge jeden Zugriff außer `127.0.0.1`/`localhost` mit `403 Bad Host header` ab (Schutz gegen DNS-Rebinding).
+2. In den Einstellungen der Erweiterung unter **Bridge-Host** dieselbe Adresse eintragen (nur Hostname, IPv4 oder IPv6 – ohne `http://`, Port oder Pfad). Die Verbindung wird sofort neu aufgebaut.
+3. In pi `/browser pair` ausführen und den Code im Panel eingeben (eine andere Bridge braucht eine eigene Kopplung).
+
+Die Prüfung von `Origin` (nur die feste Erweiterungs-ID) und Token bleibt unverändert. Unternehmen können den Host per Richtlinie `bridgeHost` festlegen.
 
 ## Entwicklung und Tests
 
 ```bash
 npm run typecheck        # tsc für alle Pakete
-npm test                 # Vitest: knapp 100 Unit-Tests (Skalierung, Tastentabelle, Filter, Baum-Snapshots, Berechtigungen, Bridge-Server, GIF, i18n, Manifest, …)
+npm test                 # Vitest: gut 120 Unit-Tests (Skalierung, Tastentabelle, Filter, Baum-Snapshots, Berechtigungen, Bridge-Server und -Host-Prüfung, GIF, i18n, Manifest, …)
 npm run build && npm run test:e2e   # Playwright: lädt Chrome mit der Erweiterung
 npm run test:all         # alles
 ```
@@ -188,7 +225,7 @@ Nützliche pi-Befehle:
 | `/browser revoke` | Kopplung widerrufen |
 | `/browser tools off` / `on` | Browser-Werkzeuge aus- bzw. einschalten |
 
-Einstellungen (optional): Port ändern mit `pi --browser-port 47824` (dann in den Einstellungen der Erweiterung denselben Port eintragen) oder dauerhaft in `~/.pi/agent/browser-bridge.json` (unter Windows `%USERPROFILE%\.pi\agent\browser-bridge.json`):
+Einstellungen (optional): Port ändern mit `pi --browser-port 47824` (dann in den Einstellungen der Erweiterung denselben Port eintragen) oder dauerhaft in `~/.pi/agent/browser-bridge.json` (unter Windows `%USERPROFILE%\.pi\agent\browser-bridge.json`). Für eine Bridge auf einem anderen Rechner gibt es `--browser-host` bzw. `host`/`allowedHosts`, siehe [Bridge auf anderem Rechner / in einer Sandbox](#bridge-auf-anderem-rechner--in-einer-sandbox):
 
 ```json
 { "port": 47823, "helperModel": "anbieter/modell-id", "disabledTools": ["javascript_tool"] }
@@ -217,6 +254,7 @@ Optionen:
 | Option | Bedeutung |
 |---|---|
 | `--cwd <ordner>` | Arbeitsverzeichnis für pi (Standard: aktueller Ordner) |
+| `--browser-host <adresse>` | Bind-Adresse (Standard `127.0.0.1`; alles andere ist unverschlüsseltes HTTP, siehe [Bridge auf anderem Rechner](#bridge-auf-anderem-rechner--in-einer-sandbox)) |
 | `--browser-port <port>` | Port (Standard 47823) |
 | `--provider <anbieter> --model <modell>` | Modell festlegen (sonst pi-Standard aus `~/.pi/agent`) |
 | `-e <datei.ts>` | zusätzliche pi-Extensions laden (mehrfach möglich) |
@@ -233,6 +271,7 @@ Ohne globale Installation: `npx pi-browser-host --cwd .` (benötigt, dass `@eare
 | Symptom | Ursache und Lösung |
 |---|---|
 | Panel zeigt **„Getrennt“** | pi bzw. der Host läuft nicht, oder der Port stimmt nicht. In pi `/browser` prüfen; Port in den Einstellungen der Erweiterung (⚙ im Panel) vergleichen. |
+| Panel zeigt „Getrennt“ mit **Nicht-Loopback-Host** | Die Bridge bindet nur an `127.0.0.1` (Standard), oder die Adresse fehlt in `allowedHosts` (dann antwortet sie mit 403). `--browser-host` und `allowedHosts` prüfen; `/browser` zeigt die akzeptierten Host-Namen. |
 | **„Kopplung nötig“** bleibt stehen | Code abgelaufen oder falsch (5 Minuten, 5 Versuche). In pi `/browser pair` erneut ausführen. |
 | Panel zeigt „Getrennt“, obwohl pi läuft, und die Erweiterung stammt **nicht** aus dem Zip (z. B. andere ID) | Die Bridge kennt die ID nicht. Ihre ID von `chrome://extensions` kopieren und in `~/.pi/agent/browser-bridge.json` eintragen: `{ "extensionIds": ["<die-ID>"] }`. |
 | `pi: command not found` / `gh`, `npm` unbekannt | Programm nicht installiert oder Terminal nach der Installation nicht neu gestartet. Node: <https://nodejs.org>; pi: <https://pi.dev>. |

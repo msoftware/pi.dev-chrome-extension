@@ -1,6 +1,7 @@
 {
   "type": "object",
   "properties": {
+    "bridgeHost": { "title": "Bridge host", "description": "Address of the pi-browser-bridge (hostname, IPv4 or IPv6, no scheme or port). Default 127.0.0.1. Any other host is unencrypted HTTP; use only over a VPN, Tailscale or an SSH tunnel.", "type": "string" },
     "bridgePort": { "title": "Bridge port", "description": "Port of the local pi-browser-bridge.", "type": "integer", "minimum": 1, "maximum": 65535 },
     "blockedDomains": { "title": "Blocked domains", "description": "Registrable domains the agent may never use.", "type": "array", "items": { "type": "string" } },
     "allowedDomains": { "title": "Allowed domains", "description": "Domains that need no confirmation for reading and navigating.", "type": "array", "items": { "type": "string" } },

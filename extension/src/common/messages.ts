@@ -4,6 +4,8 @@ export type BridgeStatus = "disconnected" | "connecting" | "connected" | "unpair
 
 export interface StatusInfo {
   bridge: BridgeStatus;
+  /** Bridge address as configured (IPv6 without brackets). */
+  host: string;
   port: number;
   model: string | null;
   piVersion?: string;

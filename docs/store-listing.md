@@ -19,7 +19,7 @@ Alles in diesem Dokument ist zum Kopieren in das Chrome-Web-Store-Dashboard geda
 ## Ausführliche Beschreibung (English)
 
 ```
-Browser Agent is the "arm" of your local pi coding agent: it lets pi see and operate Chrome while the "brain" – planning, model calls, decisions – stays in pi on your own computer. There is no account, no cloud service of ours and no telemetry.
+Browser Agent is the "arm" of your local pi coding agent: it lets pi see and operate Chrome while the "brain" – planning, model calls, decisions – stays in pi, which you run yourself (normally on your own computer). There is no account, no cloud service of ours and no telemetry.
 
 HOW IT WORKS
 1. Install the free pi-browser-bridge in pi:  pi install npm:pi-browser-bridge
@@ -31,7 +31,7 @@ YOU STAY IN CONTROL
 • It asks before it acts on a new website (once or always), always asks before typing into password or payment fields, and can follow an approved plan or run automatically with a second safety check.
 • A glowing frame and a phantom cursor show when and where it works. The Stop button on the page stops it within a second.
 • Block websites, mark banking/health/government sites as "always ask", review the activity log (30 days) and delete all data at any time.
-• Enterprise policies (Chrome managed storage) can lock ports, domains, mode and the JavaScript tool.
+• Enterprise policies (Chrome managed storage) can lock the bridge host and port, domains, mode and the JavaScript tool.
 
 FEATURES
 • Streaming chat with Markdown, code highlighting, diagrams and formulas
@@ -42,7 +42,7 @@ FEATURES
 • English and German interface
 
 PRIVACY
-The extension talks only to a program on your own computer (127.0.0.1). The developer receives no data. What the agent sees leaves your computer only if you configured pi with a cloud model provider; with a local model nothing leaves it.
+The extension talks only to the pi-browser-bridge you run: by default on your own computer (127.0.0.1). If you run pi in a sandbox or on another machine, you can enter its address (e.g. a VPN/Tailscale address) in the settings; that connection is unencrypted HTTP, so use it only over a VPN, Tailscale or an SSH tunnel. The developer receives no data. What the agent sees leaves your computer only if you configured pi with a cloud model provider; with a local model nothing leaves it.
 
 REQUIREMENTS
 pi (https://pi.dev) with the pi-browser-bridge package, Chrome 116 or newer. Open source (MIT): https://github.com/msoftware/pi.dev-chrome-extension
@@ -51,7 +51,7 @@ pi (https://pi.dev) with the pi-browser-bridge package, Chrome 116 or newer. Ope
 ## Beschreibung (Deutsch)
 
 ```
-Browser-Agent ist der „Arm“ Ihres lokalen pi-Coding-Agenten: Er lässt pi Chrome sehen und bedienen, während das „Gehirn“ – Planung, Modellaufrufe, Entscheidungen – in pi auf Ihrem eigenen Rechner bleibt. Es gibt kein Konto, keinen Cloud-Dienst von uns und keine Telemetrie.
+Browser-Agent ist der „Arm“ Ihres lokalen pi-Coding-Agenten: Er lässt pi Chrome sehen und bedienen, während das „Gehirn“ – Planung, Modellaufrufe, Entscheidungen – in pi bleibt, das Sie selbst betreiben (normalerweise auf Ihrem eigenen Rechner). Es gibt kein Konto, keinen Cloud-Dienst von uns und keine Telemetrie.
 
 SO FUNKTIONIERT ES
 1. Die kostenlose pi-browser-bridge in pi installieren:  pi install npm:pi-browser-bridge
@@ -63,10 +63,10 @@ SIE BEHALTEN DIE KONTROLLE
 • Er fragt, bevor er auf einer neuen Webseite handelt (einmal oder immer), fragt bei Passwort- und Zahlungsfeldern immer, und kann einem freigegebenen Plan folgen oder automatisch mit zweiter Sicherheitsprüfung arbeiten.
 • Leuchtrahmen und Phantom-Cursor zeigen, wann und wo er arbeitet. Der Stopp-Button auf der Seite stoppt ihn binnen einer Sekunde.
 • Webseiten sperren, Banking-/Gesundheits-/Behördenseiten auf „immer fragen“ setzen, Aktivitätsprotokoll (30 Tage) einsehen, alle Daten jederzeit löschen.
-• Unternehmensrichtlinien (Chrome Managed Storage) können Port, Domains, Modus und das JavaScript-Werkzeug festlegen.
+• Unternehmensrichtlinien (Chrome Managed Storage) können Bridge-Host und -Port, Domains, Modus und das JavaScript-Werkzeug festlegen.
 
 DATENSCHUTZ
-Die Erweiterung spricht nur mit einem Programm auf Ihrem eigenen Rechner (127.0.0.1). Der Entwickler erhält keine Daten. Was der Agent sieht, verlässt Ihren Rechner nur, wenn Sie in pi einen Cloud-Modellanbieter eingerichtet haben.
+Die Erweiterung spricht nur mit der von Ihnen gestarteten pi-browser-bridge: standardmäßig auf Ihrem eigenen Rechner (127.0.0.1). Läuft pi in einer Sandbox oder auf einem anderen Rechner, können Sie dessen Adresse (z. B. VPN/Tailscale) in den Einstellungen eintragen; diese Verbindung ist unverschlüsseltes HTTP, also nur über VPN, Tailscale oder einen SSH-Tunnel verwenden. Der Entwickler erhält keine Daten. Was der Agent sieht, verlässt Ihren Rechner nur, wenn Sie in pi einen Cloud-Modellanbieter eingerichtet haben.
 
 VORAUSSETZUNGEN
 pi (https://pi.dev) mit dem Paket pi-browser-bridge, Chrome 116 oder neuer. Open Source (MIT): https://github.com/msoftware/pi.dev-chrome-extension
@@ -77,7 +77,7 @@ pi (https://pi.dev) mit dem Paket pi-browser-bridge, Chrome 116 oder neuer. Open
 **Single purpose** (Einzelner Zweck):
 
 ```
-Lets a coding agent that the user runs on their own computer (pi) see and operate the user's browser tabs on the user's behalf, with per-site user approvals.
+Lets a coding agent that the user runs themselves (pi, normally on their own computer) see and operate the user's browser tabs on the user's behalf, with per-site user approvals.
 ```
 
 **Begründung je Berechtigung** (jeweils in das passende Feld kopieren):
@@ -98,7 +98,7 @@ Lets a coding agent that the user runs on their own computer (pi) see and operat
 
 **Remote code:** *No, I am not using remote code.* (All code is packaged; the content security policy allows only `'self'` scripts.)
 
-**Data usage – what the extension handles:** tick **Website content** (page text, structure and screenshots are processed to let the agent work) and **Web history** only if the dashboard counts tab URLs shown to the agent; explain: *"Processed locally and sent only to a program the user runs on their own computer (127.0.0.1). Not transmitted to the developer or any third party by the extension."*
+**Data usage – what the extension handles:** tick **Website content** (page text, structure and screenshots are processed to let the agent work) and **Web history** only if the dashboard counts tab URLs shown to the agent; explain: *"Processed locally and sent only to a program the user runs themselves – by default on their own computer (127.0.0.1), or at a bridge address the user explicitly configured (e.g. their own machine reached over VPN/Tailscale). Not transmitted to the developer or any third party by the extension."*
 
 **Certifications (all three):** data is not sold to third parties; not used for purposes unrelated to the single purpose; not used for creditworthiness or lending.
 

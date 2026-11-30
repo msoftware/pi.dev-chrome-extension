@@ -7,3 +7,4 @@ export * from "./filter";
 export * from "./sensitive";
 export * from "./tab-context";
 export * from "./extension-id";
+export * from "./host";

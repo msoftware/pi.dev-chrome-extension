@@ -11,6 +11,7 @@ header h1 { font-size: 15px; margin: 0; }
 .dot.unpaired, .dot.unauthorized { background: var(--warn); }
 .dot.disconnected { background: var(--err); }
 .help { margin: 6px 0 0; color: var(--fg-2); font-size: 12.5px; }
+.help.warn { color: var(--warn); font-weight: 600; }
 .help code { display: block; margin-top: 4px; padding: 4px 8px; background: var(--code-bg); border-radius: 6px; user-select: all; }
 .pair { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
 .pair .help { flex-basis: 100%; margin: 0; }

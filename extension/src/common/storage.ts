@@ -1,6 +1,8 @@
-import { DEFAULT_ALWAYS_ASK_DOMAINS, DEFAULT_PORT, type PermissionMode } from "@pi-browser/shared";
+import { DEFAULT_ALWAYS_ASK_DOMAINS, DEFAULT_HOST, DEFAULT_PORT, resolveHost, type PermissionMode } from "@pi-browser/shared";
 
 export interface Settings {
+  /** Bridge address (default 127.0.0.1). Invalid values fall back to the default; non-loopback is clear-text HTTP. */
+  host: string;
   port: number;
   permissionMode: PermissionMode;
   groupTitle: string;
@@ -21,6 +23,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  host: DEFAULT_HOST,
   port: DEFAULT_PORT,
   permissionMode: "ask",
   groupTitle: "Agent",
@@ -38,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 export interface ManagedPolicy {
+  bridgeHost?: string;
   bridgePort?: number;
   blockedDomains?: string[];
   allowedDomains?: string[];
@@ -63,6 +67,8 @@ export async function getSettings(): Promise<Resolved> {
   const stored = (await chrome.storage.local.get("settings")).settings as Partial<Settings> | undefined;
   const s: Settings = { ...DEFAULT_SETTINGS, ...(stored ?? {}) };
   const p = await getManaged();
+  if (p.bridgeHost) s.host = p.bridgeHost;
+  s.host = resolveHost(s.host);
   if (p.bridgePort) s.port = p.bridgePort;
   if (p.permissionMode) s.permissionMode = p.permissionMode;
   if (p.javascriptToolEnabled === false) s.jsToolEnabled = false;

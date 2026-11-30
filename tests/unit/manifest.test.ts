@@ -29,7 +29,7 @@ describe("manifest (section 4)", () => {
     expect(m.storage.managed_schema).toBe("managed-schema.json");
     const f = path.resolve(__dirname, "../../extension/public/managed-schema.json");
     const schema = JSON.parse(fs.readFileSync(f, "utf8"));
-    for (const k of ["bridgePort", "blockedDomains", "allowedDomains", "alwaysAskDomains", "permissionMode", "javascriptToolEnabled"]) expect(schema.properties[k]).toBeTruthy();
+    for (const k of ["bridgeHost", "bridgePort", "blockedDomains", "allowedDomains", "alwaysAskDomains", "permissionMode", "javascriptToolEnabled"]) expect(schema.properties[k]).toBeTruthy();
   });
   it("4.3: permissions exactly as required; nothing from the original that is not needed", () => {
     expect([...m.permissions].sort()).toEqual(["activeTab", "alarms", "debugger", "downloads", "notifications", "offscreen", "scripting", "sidePanel", "storage", "tabGroups", "tabs", "unlimitedStorage", "webNavigation"]);
@@ -45,11 +45,14 @@ describe("manifest (section 4)", () => {
   it("EXT-08: no external connections from web pages", () => {
     expect(m.externally_connectable).toBeUndefined();
   });
-  it("EXT-11: CSP has no remote code and only local connections", () => {
+  it("EXT-11: CSP has no remote code; connect-src is plain http for the configurable bridge host only", () => {
     const csp = m.content_security_policy.extension_pages as string;
-    expect(csp).toContain("script-src 'self'");
-    expect(csp).toContain("connect-src 'self' http://127.0.0.1:* http://localhost:*");
-    expect(csp).not.toMatch(/unsafe-eval|https?:\/\/(?!127|localhost)/);
+    const directives = Object.fromEntries(csp.split(";").map((d) => d.trim().split(/\s+/)).map(([k, ...v]) => [k, v]));
+    expect(directives["script-src"]).toEqual(["'self'"]);
+    expect(directives["object-src"]).toEqual(["'self'"]);
+    // the bridge host is configurable (docs/DECISIONS.md): any http host and port, no other scheme
+    expect(directives["connect-src"]).toEqual(["'self'", "http://*:*"]);
+    expect(csp).not.toMatch(/unsafe-eval|unsafe-inline|https:|wss?:|\*\.|data:|blob:/);
   });
   it("UI-01/NFA-12: i18n names are used", () => {
     expect(m.name).toBe("__MSG_extName__");

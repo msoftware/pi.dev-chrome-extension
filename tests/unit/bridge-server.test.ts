@@ -199,3 +199,117 @@ describe("events and tool round-trip (API-10/11)", () => {
     await expect(p).rejects.toThrow("Aborted");
   });
 });
+
+describe("configurable bridge host (API-08)", () => {
+  const extra: BridgeServer[] = [];
+  afterEach(async () => {
+    for (const s of extra.splice(0)) await s.stop();
+  });
+  function make(opts: { host?: string; allowedHosts?: string[] }) {
+    const s = new BridgeServer({
+      port: 0,
+      ...opts,
+      extensionId: EXTENSION_ID,
+      tokens,
+      log: new Logger(false),
+      handlers: {
+        health: () => ({ bridgeVersion: "t", piVersion: "t", model: null, sessionId: "s1" }),
+        prompt: async () => {}, steer: async () => {}, abort: async () => {},
+        listSessions: async () => [], newSession: async () => ({ id: "n" }), sessionMessages: async () => [],
+        models: async () => ({ models: [], thinkingLevels: [], current: { model: null, thinkingLevel: "off" } }),
+        setConfig: async () => {}, toolProgress: () => {}, onClientConnected: () => {},
+        find: async () => ({ matches: [] }), review: async () => ({ allow: true }),
+      },
+    });
+    extra.push(s);
+    return s;
+  }
+  /** Request to `connect` with an explicit Host header; status or the connection error code. */
+  function hit(s: BridgeServer, connect: string, hostHeader: string, method = "GET", p = "/v1/health", body?: unknown) {
+    return new Promise<number | string>((resolve) => {
+      const data = body === undefined ? undefined : JSON.stringify(body);
+      const r = http.request(
+        { host: connect, port: s.port, path: p, method, headers: { Host: hostHeader, Origin: ORIGIN, ...(data ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) } : {}) } },
+        (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode!));
+        },
+      );
+      r.on("error", (e: any) => resolve(String(e.code ?? e.message)));
+      if (data) r.write(data);
+      r.end();
+    });
+  }
+
+  it("default stays loopback-only: bind 127.0.0.1, only 127.0.0.1/localhost with our port", async () => {
+    expect(server.host).toBe("127.0.0.1");
+    expect(server.allowedHostNames.sort()).toEqual(["127.0.0.1", "localhost"]);
+    const p = server.port;
+    expect(await hit(server, "127.0.0.1", `127.0.0.1:${p}`)).toBe(200);
+    expect(await hit(server, "127.0.0.1", `LOCALHOST:${p}`)).toBe(200);
+    expect(await hit(server, "127.0.0.1", `127.0.0.1:${p + 1}`)).toBe(403);
+    expect(await hit(server, "127.0.0.1", "127.0.0.1")).toBe(403); // no port means 80
+    expect(await hit(server, "127.0.0.1", `[::1]:${p}`)).toBe(403);
+    expect(await hit(server, "127.0.0.1", `100.64.1.2:${p}`)).toBe(403);
+    expect(await hit(server, "127.0.0.1", `0.0.0.0:${p}`)).toBe(403);
+    expect(await hit(server, "127.0.0.1", `127.0.0.1.evil.example:${p}`)).toBe(403);
+    expect(await hit(server, "127.0.0.1", `evil.example:${p}@127.0.0.1:${p}`)).toBe(403);
+    // not reachable on IPv6 loopback, the socket is bound to 127.0.0.1 only
+    expect(await hit(server, "::1", `localhost:${p}`)).not.toBe(200);
+  });
+
+  it("a concrete bind address is accepted as Host name automatically", () => {
+    expect(make({ host: "100.64.1.2" }).allowedHostNames).toContain("100.64.1.2");
+    expect(make({ host: " FD7A:115C::1 " }).host).toBe("fd7a:115c::1");
+    expect(make({ host: "0.0.0.0" }).allowedHostNames.sort()).toEqual(["127.0.0.1", "localhost"]);
+    expect(make({ host: "::" }).allowedHostNames.sort()).toEqual(["127.0.0.1", "localhost"]);
+  });
+
+  it("rejects an invalid bind host", () => {
+    expect(() => make({ host: "http://0.0.0.0" })).toThrow(/Invalid bridge host/);
+    expect(() => make({ host: "0.0.0.0:47823" })).toThrow(/Invalid bridge host/);
+  });
+
+  it("binds to IPv6 loopback and parses bracketed Host headers", async () => {
+    const s = make({ host: "::1" });
+    try {
+      await s.start();
+    } catch (e: any) {
+      if (e?.code === "EADDRNOTAVAIL" || e?.code === "EAFNOSUPPORT") return; // no IPv6 on this machine
+      throw e;
+    }
+    expect(s.host).toBe("::1");
+    expect(await hit(s, "::1", `[::1]:${s.port}`)).toBe(200);
+    expect(await hit(s, "::1", `[0:0:0:0:0:0:0:1]:${s.port}`)).toBe(200);
+    expect(await hit(s, "::1", `[::1]:${s.port + 1}`)).toBe(403);
+    expect(await hit(s, "::1", `::1:${s.port}`)).toBe(403);
+    expect(await hit(s, "::1", `[::2]:${s.port}`)).toBe(403);
+    expect(await hit(s, "127.0.0.1", `127.0.0.1:${s.port}`)).not.toBe(200); // not bound to IPv4
+  });
+
+  it("wildcard bind needs allowedHosts; unknown hosts and wrong ports stay 403", async () => {
+    const s = make({ host: "0.0.0.0", allowedHosts: ["100.64.1.2", "Box.Tail.TS.net", "fd7a::1", "not a host", "0.0.0.0"] });
+    await s.start();
+    expect(s.allowedHostNames.sort()).toEqual(["100.64.1.2", "127.0.0.1", "box.tail.ts.net", "fd7a::1", "localhost"]);
+    const p = s.port;
+    expect(await hit(s, "127.0.0.1", `100.64.1.2:${p}`)).toBe(200);
+    expect(await hit(s, "127.0.0.1", `BOX.tail.ts.NET:${p}`)).toBe(200);
+    expect(await hit(s, "127.0.0.1", `[FD7A:0::1]:${p}`)).toBe(200);
+    expect(await hit(s, "127.0.0.1", `localhost:${p}`)).toBe(200);
+    expect(await hit(s, "127.0.0.1", `100.64.1.2:${p + 1}`)).toBe(403);
+    expect(await hit(s, "127.0.0.1", `100.64.1.3:${p}`)).toBe(403);
+    expect(await hit(s, "127.0.0.1", `0.0.0.0:${p}`)).toBe(403);
+    expect(await hit(s, "127.0.0.1", `evil.example:${p}`)).toBe(403);
+    // pairing through an allowed remote name works; origin and token checks are unchanged
+    const { code } = tokens.createPairingCode();
+    expect(await hit(s, "127.0.0.1", `100.64.1.2:${p}`, "POST", "/v1/pair", { code, label: "remote" })).toBe(200);
+    expect(await hit(s, "127.0.0.1", `100.64.1.2:${p}`, "GET", "/v1/models")).toBe(401);
+  });
+
+  it("wildcard bind without allowedHosts accepts only loopback names", async () => {
+    const s = make({ host: "0.0.0.0" });
+    await s.start();
+    expect(await hit(s, "127.0.0.1", `127.0.0.1:${s.port}`)).toBe(200);
+    expect(await hit(s, "127.0.0.1", `100.64.1.2:${s.port}`)).toBe(403);
+  });
+});

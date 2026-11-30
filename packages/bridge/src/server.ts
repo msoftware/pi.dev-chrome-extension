@@ -2,6 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   BRIDGE_VERSION,
+  DEFAULT_HOST,
   EVENT_BACKLOG_COUNT,
   EVENT_BACKLOG_MS,
   HEARTBEAT_MS,
@@ -14,6 +15,9 @@ import {
   type SessionSummary,
   type ToolProgress,
   type ToolResult,
+  isWildcardHost,
+  normalizeHost,
+  parseHostHeader,
 } from "@pi-browser/shared";
 import type { Logger } from "./logger";
 import type { TokenStore } from "./token-store";
@@ -39,6 +43,13 @@ export interface BridgeHandlers {
 
 export interface ServerOptions {
   port: number;
+  /** Bind address (default 127.0.0.1). A concrete address is also accepted as Host header name. */
+  host?: string;
+  /**
+   * Extra Host header names accepted besides 127.0.0.1 and localhost (API-08, DNS rebinding protection).
+   * With a wildcard bind (0.0.0.0, ::) this must list the addresses the bridge is reached under.
+   */
+  allowedHosts?: string[];
   /** Origins `chrome-extension://<id>` that may talk to the bridge (API-08). */
   extensionIds?: string[];
   extensionId?: string;
@@ -76,13 +87,31 @@ export class BridgeServer {
   private finished = new Set<string>();
   private hb: NodeJS.Timeout | null = null;
   private _port: number;
+  private readonly _host: string;
+  private readonly hostNames: Set<string>;
 
   constructor(private opts: ServerOptions) {
     this._port = opts.port;
+    if (opts.host !== undefined && normalizeHost(opts.host) === null) throw new Error(`Invalid bridge host "${opts.host}"`);
+    this._host = normalizeHost(opts.host) ?? DEFAULT_HOST;
+    this.hostNames = new Set(["127.0.0.1", "localhost"]);
+    if (!isWildcardHost(this._host)) this.hostNames.add(this._host);
+    for (const h of opts.allowedHosts ?? []) {
+      const n = normalizeHost(h);
+      if (n !== null && !isWildcardHost(n)) this.hostNames.add(n);
+    }
   }
 
   get port(): number {
     return this._port;
+  }
+  /** Normalized bind address (IPv6 without brackets). */
+  get host(): string {
+    return this._host;
+  }
+  /** Host header names the bridge accepts (API-08). */
+  get allowedHostNames(): string[] {
+    return [...this.hostNames];
   }
   get connected(): boolean {
     return this.clients.size > 0;
@@ -101,7 +130,7 @@ export class BridgeServer {
     server.requestTimeout = 0;
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
-      server.listen(this.opts.port, "127.0.0.1", () => {
+      server.listen(this.opts.port, this._host, () => {
         server.off("error", reject);
         resolve();
       });
@@ -254,10 +283,13 @@ export class BridgeServer {
     throw new HttpError(404, "Not found");
   }
 
-  /** API-08: Origin must be the fixed extension, Host must be loopback with our port. */
+  /**
+   * API-08: Origin must be the fixed extension. Host must name our port and one of 127.0.0.1, localhost,
+   * the concrete bind address or an allowedHosts entry; anything else is refused (DNS rebinding protection).
+   */
   private checkHostAndOrigin(req: http.IncomingMessage, path: string) {
-    const host = (req.headers.host ?? "").toLowerCase();
-    const ok = host === `127.0.0.1:${this._port}` || host === `localhost:${this._port}`;
+    const host = parseHostHeader(req.headers.host);
+    const ok = !!host && host.port === this._port && this.hostNames.has(host.hostname);
     if (!ok) throw new HttpError(403, "Bad Host header");
     const origin = req.headers.origin;
     if (origin !== undefined) {
