@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-30
+
 ### Fixed
 - The bridge now accepts the Chrome Web Store build of the extension (ID `kkkejmcjfgbmfpbefbpfdmkciaopeegh`) without an `extensionIds` entry in `~/.pi/agent/browser-bridge.json`. Before, only the fixed development ID was accepted, so the store version could not connect (API-08).
 
