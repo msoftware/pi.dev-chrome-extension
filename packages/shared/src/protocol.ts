@@ -2,6 +2,8 @@
 
 export const BRIDGE_VERSION = "0.1.0";
 export const DEFAULT_PORT = 47823;
+/** Default bridge address: loopback only. Other hosts are opt-in (see host.ts). */
+export const DEFAULT_HOST = "127.0.0.1";
 export const HEARTBEAT_MS = 15_000;
 export const EVENT_BACKLOG_COUNT = 500;
 export const EVENT_BACKLOG_MS = 5 * 60_000;
@@ -108,6 +110,10 @@ export interface SessionSummary {
 
 export interface BridgeFileConfig {
   port?: number;
+  /** Address the bridge binds to (default 127.0.0.1). Anything but loopback sends traffic in clear text. */
+  host?: string;
+  /** Extra Host header names the bridge accepts besides 127.0.0.1/localhost (API-08); needed for a wildcard bind. */
+  allowedHosts?: string[];
   /** Provider/model id used for `find` and the auto-mode check; defaults to the cheapest available. */
   helperModel?: string;
   /** Tool names disabled by configuration. */
