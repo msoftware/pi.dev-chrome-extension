@@ -9,11 +9,11 @@ Jede ID des Anforderungsdokuments mit Umsetzung und Nachweis. **U** = Unit-Test 
 | API-01 | MUSS | Bridge als pi-Extension, Prompts aus Terminal oder Panel | R |
 | API-02 | SOLL | `packages/host` (SDK, `createAgentSessionRuntime`), Neustart der Sitzung aus dem Panel | R (`headless host`) |
 | API-03 | MUSS | Start in `session_start`, idempotentes `session_shutdown` | U `bridge-server` (stop zweimal), R |
-| API-04 | MUSS | `127.0.0.1`, Port 47823, `--browser-port`, `browser-bridge.json` | R (Flag), U |
+| API-04 | MUSS | `127.0.0.1`, Port 47823, `--browser-port`, `browser-bridge.json`; optional `--browser-host`/`host`/`allowedHosts` (DECISIONS.md) | R (Flag), U `bridge-config` |
 | API-05 | MUSS | `/browser` (Status, Port, Pairing-Code) | R |
 | API-06 | MUSS | Pairing-Code 6-stellig/5 min, 256-Bit-Token, `chrome.storage.local` | U, E `panel` |
 | API-07 | MUSS | Bearer-Pflicht außer `/v1/health`, `/v1/pair`; 401 | U |
-| API-08 | MUSS | Origin = feste Erweiterungs-ID, Host-Prüfung, 403, kein CORS | U, E AK-09 |
+| API-08 | MUSS | Origin = feste Erweiterungs-ID, Host-Prüfung (Name + Port, Allowlist), 403, kein CORS | U `bridge-server`, `host`, E AK-09, `remote-host` |
 | API-09 | SOLL | `/browser revoke`, Geräteliste je Browserprofil | U |
 | API-10 | MUSS | fortlaufende `id`, `Last-Event-ID`, 500 Ereignisse/5 min | U, E AK-08 |
 | API-11 | MUSS | `tool_request` bis Ergebnis/Frist/Abbruch (120 s; `wait`/Batch länger), Duplikate verworfen | U |

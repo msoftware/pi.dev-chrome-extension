@@ -5,7 +5,11 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 ## [Unreleased]
 
 ### Added
+- **Configurable bridge host** for a pi that runs in a sandbox or on another machine (e.g. over Tailscale/VPN). Bridge: `--browser-host` flag and `host`/`allowedHosts` in `~/.pi/agent/browser-bridge.json` (flag > file > default). The Host header check now parses name and port and accepts `127.0.0.1`, `localhost`, a concrete bind address and `allowedHosts`; everything else stays `403`. Extension: *Bridge host* setting and `bridgeHost` policy, automatic reconnect on change, `host:port` in the panel. Any non-loopback host shows a clear-text warning in the bridge, the settings and the panel. `pi-browser-host` passes `--browser-host` through. Default behaviour is unchanged (loopback only).
 - **Animated phantom cursor**: the on-page cursor now flies along a gently curved path to wherever the agent acts next instead of jumping. It covers clicks, hover, drag, scroll, `scroll_to`, `type` and `key` (to the focused element), `form_input`, `file_upload` and `upload_image`. Clicks show a ripple (dashed for right-click, repeated for double/triple), drags show a held-button state, typing shows a small badge. The real input is dispatched only once the cursor has arrived; the cursor continues from its last position after a page load; background tabs and `prefers-reduced-motion` skip the animation.
+
+### Changed
+- Extension CSP: `connect-src 'self' http://*:*` instead of `http://127.0.0.1:* http://localhost:*`, so the extension can reach a configured bridge host (IPv4, IPv6 or hostname). No other scheme and no change to `script-src` (see docs/DECISIONS.md).
 
 ## [0.1.0] - 2026-10-17
 
