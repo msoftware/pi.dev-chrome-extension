@@ -136,7 +136,7 @@ Die Prüfung von `Origin` (nur die feste Erweiterungs-ID) und Token bleibt unver
 
 ```bash
 npm run typecheck        # tsc für alle Pakete
-npm test                 # Vitest: knapp 100 Unit-Tests (Skalierung, Tastentabelle, Filter, Baum-Snapshots, Berechtigungen, Bridge-Server, GIF, i18n, Manifest, …)
+npm test                 # Vitest: gut 120 Unit-Tests (Skalierung, Tastentabelle, Filter, Baum-Snapshots, Berechtigungen, Bridge-Server und -Host-Prüfung, GIF, i18n, Manifest, …)
 npm run build && npm run test:e2e   # Playwright: lädt Chrome mit der Erweiterung
 npm run test:all         # alles
 ```
