@@ -29,7 +29,7 @@ Eine Chrome-Erweiterung („der Arm“), die einen lokal laufenden [pi](https://
 | `packages/shared/` | Gemeinsames TypeScript-Paket: Werkzeugdefinitionen, Protokoll, Skalierung, Tastentabelle, Ausgabefilter, Berechtigungslogik (NFA-15) |
 | `tests/` | Unit-Tests (Vitest) und End-to-End-Tests (Playwright, auch gegen ein **echtes pi**) |
 | `scripts/` | Build-, Release- und Hilfsskripte (`build-npm-packages`, `pack-extension`, `release-check`, `set-version`) |
-| `docs/` | [Datenschutzerklärung](docs/PRIVACY.md), [Store-Texte](docs/store-listing.md), [Anforderungs-Abdeckung](docs/REQUIREMENTS-COVERAGE.md), [Offene Punkte & Entscheidungen](docs/DECISIONS.md) |
+| `docs/` | [Entwicklerdokumentation](docs/developer/README.md), [Datenschutzerklärung](docs/PRIVACY.md), [Store-Texte](docs/store-listing.md), [Anforderungs-Abdeckung](docs/REQUIREMENTS-COVERAGE.md), [Offene Punkte & Entscheidungen](docs/DECISIONS.md) |
 
 ## Installation für Endnutzer
 
@@ -133,6 +133,8 @@ Wenn ein Tunnel nicht geht (z. B. Tailscale ohne SSH-Zugang):
 Die Prüfung von `Origin` (nur die feste Erweiterungs-ID) und Token bleibt unverändert. Unternehmen können den Host per Richtlinie `bridgeHost` festlegen.
 
 ## Entwicklung und Tests
+
+Aufbau, Protokoll und Interna von Bridge, Host und Erweiterung beschreibt die [Entwicklerdokumentation](docs/developer/README.md).
 
 ```bash
 npm run typecheck        # tsc für alle Pakete
