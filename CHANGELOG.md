@@ -4,6 +4,8 @@ All notable changes to this project. Format: [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-02
+
 ### Changed
 - The bridge no longer shows a clear-text warning in pi on every start when `host` is not loopback (e.g. `0.0.0.0`). `/browser` still shows the bind address and the accepted Host names; the warning in the extension's settings and panel is unchanged.
 
