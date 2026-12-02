@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { remoteWarning, resolveConfig } from "../../packages/bridge/src/config";
+import { resolveConfig } from "../../packages/bridge/src/config";
 import { EXTENSION_ID, KNOWN_EXTENSION_IDS, STORE_EXTENSION_IDS } from "@pi-browser/shared";
 
 describe("bridge config: accepted extension IDs (API-08)", () => {
@@ -42,16 +42,5 @@ describe("bridge config: host and allowedHosts (API-04)", () => {
     expect(c.allowedHosts).toEqual(["100.64.1.2", "box.ts.net", "fd7a::1"]);
     expect(c.warnings).toHaveLength(1);
     expect(resolveConfig(undefined, undefined, { allowedHosts: "100.64.1.2" as any }).allowedHosts).toEqual([]);
-  });
-  it("warns the operator about clear-text HTTP for non-loopback binds only", () => {
-    expect(remoteWarning({ host: "127.0.0.1", port: 1, allowedHostNames: ["127.0.0.1", "localhost"] })).toBeNull();
-    expect(remoteWarning({ host: "::1", port: 1, allowedHostNames: ["127.0.0.1", "localhost", "::1"] })).toBeNull();
-    const w = remoteWarning({ host: "0.0.0.0", port: 47823, allowedHostNames: ["127.0.0.1", "localhost", "100.64.1.2"] })!;
-    expect(w).toMatch(/http:\/\/0\.0\.0\.0:47823/);
-    expect(w).toMatch(/unencrypted HTTP/);
-    expect(w).toMatch(/clear text/);
-    expect(w).toMatch(/100\.64\.1\.2/);
-    expect(remoteWarning({ host: "::", port: 1, allowedHostNames: ["127.0.0.1", "localhost"] })).toMatch(/without "allowedHosts"/);
-    expect(remoteWarning({ host: "fd7a::1", port: 9, allowedHostNames: ["fd7a::1"] })).toMatch(/http:\/\/\[fd7a::1\]:9/);
   });
 });

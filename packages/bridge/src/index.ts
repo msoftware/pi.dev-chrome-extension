@@ -25,7 +25,7 @@ import {
   type ToolRequest,
   type ToolResult,
 } from "@pi-browser/shared";
-import { remoteWarning, resolveConfig, type ResolvedConfig } from "./config";
+import { resolveConfig, type ResolvedConfig } from "./config";
 import { formatMatches, pickHelperModel, runFind, runReview } from "./find";
 import { Logger } from "./logger";
 import { BridgeServer, HttpError } from "./server";
@@ -309,8 +309,6 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
         await s.start();
         server = s;
         startError = null;
-        const remote = remoteWarning(s);
-        if (remote) notify(c, remote, "warning");
       } catch (e: any) {
         startError =
           e?.code === "EADDRINUSE"

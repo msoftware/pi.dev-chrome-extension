@@ -49,7 +49,7 @@ Debug log (only with `"debug": true`): `~/.pi/agent/logs/browser-bridge.log`.
 
 Only if pi runs elsewhere (sandbox, VM, another computer). **Prefer an SSH tunnel** (`ssh -N -L 47823:127.0.0.1:47823 user@pi-host`): the bridge stays on loopback and the traffic is encrypted. Otherwise bind to the VPN/Tailscale address (`--browser-host 100.101.102.103`, accepted as Host name automatically) or to `0.0.0.0`/`::` together with `"allowedHosts": ["100.101.102.103"]`, and enter the same address as *Bridge host* in the extension's settings. Requests with any other Host header get `403 Bad Host header` (DNS rebinding protection).
 
-**The connection is unencrypted HTTP:** pairing code, token and page content travel in clear text. Use it only over a VPN, Tailscale or an SSH tunnel. The bridge prints a warning when it is not bound to loopback.
+**The connection is unencrypted HTTP:** pairing code, token and page content travel in clear text. Use it only over a VPN, Tailscale or an SSH tunnel. `/browser` shows the bind address and the accepted Host names; the extension warns whenever its bridge host is not loopback.
 
 ## Security in one paragraph
 

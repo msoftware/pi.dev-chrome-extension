@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DEFAULT_HOST, DEFAULT_PORT, KNOWN_EXTENSION_IDS, bridgeBaseUrl, isLoopbackHost, isWildcardHost, normalizeHost, type BridgeFileConfig } from "@pi-browser/shared";
+import { DEFAULT_HOST, DEFAULT_PORT, KNOWN_EXTENSION_IDS, normalizeHost, type BridgeFileConfig } from "@pi-browser/shared";
 
 export function agentDir(): string {
   return process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
@@ -66,21 +66,4 @@ export function resolveConfig(flagPort: string | boolean | undefined, flagHost?:
     debug: !!f.debug || process.env.PI_BROWSER_DEBUG === "1",
     warnings,
   };
-}
-
-/** Operator warning for a bridge that is not bound to loopback (configurable bridge host); null for loopback. */
-export function remoteWarning(s: { host: string; port: number; allowedHostNames: string[] }): string | null {
-  if (isLoopbackHost(s.host)) return null;
-  const lines = [
-    `pi-browser-bridge: WARNING, listening on ${bridgeBaseUrl(s.host, s.port)}, not only on loopback.`,
-    "The connection is unencrypted HTTP: the pairing code, the bearer token and all page content travel in clear text.",
-    "Use this only over a VPN, Tailscale or an SSH tunnel, never on an untrusted network.",
-  ];
-  const remoteNames = s.allowedHostNames.filter((h) => !isLoopbackHost(h));
-  if (isWildcardHost(s.host) && remoteNames.length === 0) {
-    lines.push(`Wildcard bind without "allowedHosts" in browser-bridge.json: browsers can only connect as 127.0.0.1/localhost.`);
-  } else {
-    lines.push(`Accepted Host names: ${s.allowedHostNames.join(", ")}`);
-  }
-  return lines.join("\n");
 }

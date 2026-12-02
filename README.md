@@ -108,7 +108,7 @@ Das Werkzeug führt beliebigen Code im Seitenkontext aus und ist deshalb abschal
 
 Läuft pi in einer Agent-Sandbox, einer VM oder auf einem anderen Rechner, kann die Erweiterung die Bridge unter einer eingetragenen Adresse erreichen. **Standardmäßig ist das aus**; ohne Konfiguration bindet die Bridge nur an `127.0.0.1`.
 
-> **Achtung: Die Verbindung ist unverschlüsseltes HTTP.** Kopplungscode, Bearer-Token und alle Seiteninhalte (Text, Screenshots, Formularwerte) laufen im Klartext. Nur über ein vertrauenswürdiges, verschlüsseltes Netz verwenden (WireGuard/VPN, Tailscale), nie im offenen WLAN oder über das Internet. Bridge und Erweiterung zeigen bei jeder Nicht-Loopback-Adresse eine Warnung.
+> **Achtung: Die Verbindung ist unverschlüsseltes HTTP.** Kopplungscode, Bearer-Token und alle Seiteninhalte (Text, Screenshots, Formularwerte) laufen im Klartext. Nur über ein vertrauenswürdiges, verschlüsseltes Netz verwenden (WireGuard/VPN, Tailscale), nie im offenen WLAN oder über das Internet. Die Erweiterung zeigt bei jeder Nicht-Loopback-Adresse eine Warnung; die Bridge nennt Adresse und akzeptierte Host-Namen in `/browser`.
 
 **Sichere Alternative ohne diese Option: SSH-Tunnel.** Bridge und Erweiterung bleiben auf `127.0.0.1`; SSH transportiert verschlüsselt:
 
