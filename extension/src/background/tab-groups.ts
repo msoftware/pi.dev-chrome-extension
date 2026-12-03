@@ -8,21 +8,32 @@ export interface GroupSession {
   windowId: number;
   /** true if we created the group, false if adopted (UI-02) */
   owned: boolean;
+  /** Pi session id that owns this tab group (for multi-terminal isolation). */
+  piSessionId?: string;
 }
 
 let groups = new Map<number, GroupSession>(); // groupId -> session
+let activeGroupId: number | undefined;
+let pendingUserGroupId: number | undefined;
 let loaded = false;
 const snapshots = new Map<number, string>(); // groupId -> last sent tab-context snapshot (UI-08)
 const dirty = new Set<number>();
 
 async function load() {
   if (loaded) return;
-  const r = (await chrome.storage.local.get("groupSessions")).groupSessions as GroupSession[] | undefined;
+  const stored = await chrome.storage.local.get(["groupSessions", "activeGroupId", "pendingUserGroupId"]);
+  const r = stored.groupSessions as GroupSession[] | undefined;
   groups = new Map((r ?? []).map((g) => [g.groupId, g]));
+  activeGroupId = typeof stored.activeGroupId === "number" && groups.has(stored.activeGroupId) ? stored.activeGroupId : undefined;
+  pendingUserGroupId = typeof stored.pendingUserGroupId === "number" && groups.has(stored.pendingUserGroupId) ? stored.pendingUserGroupId : undefined;
   loaded = true;
 }
 async function persist() {
-  await chrome.storage.local.set({ groupSessions: [...groups.values()] });
+  await chrome.storage.local.set({
+    groupSessions: [...groups.values()],
+    activeGroupId: activeGroupId ?? null,
+    pendingUserGroupId: pendingUserGroupId ?? null,
+  });
 }
 
 /** UI-10: restore the session <-> group mapping after a worker restart; drop groups that no longer exist. */
@@ -35,7 +46,128 @@ export async function restore(): Promise<void> {
       groups.delete(g.groupId);
     }
   }
+  if (activeGroupId !== undefined && !groups.has(activeGroupId)) activeGroupId = undefined;
+  if (pendingUserGroupId !== undefined && !groups.has(pendingUserGroupId)) pendingUserGroupId = undefined;
+  if (activeGroupId === undefined && groups.size > 0) {
+    activeGroupId = [...groups.values()][groups.size - 1].groupId;
+  }
   await persist();
+}
+
+export async function getActiveGroupId(): Promise<number | undefined> {
+  await load();
+  if (activeGroupId !== undefined && groups.has(activeGroupId)) return activeGroupId;
+  if (groups.size > 0) {
+    activeGroupId = [...groups.values()][groups.size - 1].groupId;
+    await persist();
+    return activeGroupId;
+  }
+  return undefined;
+}
+
+export async function setActiveGroupId(groupId: number | undefined): Promise<void> {
+  await load();
+  activeGroupId = groupId;
+  await persist();
+}
+
+async function isGroupLive(groupId: number): Promise<boolean> {
+  try {
+    await chrome.tabGroups.get(groupId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Resolve the active session, validating that its Chrome tab group still exists after worker restarts. */
+export async function activeSession(): Promise<GroupSession | undefined> {
+  await load();
+  const candidates: GroupSession[] = [];
+  if (activeGroupId !== undefined) {
+    const active = groups.get(activeGroupId);
+    if (active) candidates.push(active);
+  }
+  for (const g of [...groups.values()].reverse()) {
+    if (g.groupId !== activeGroupId) candidates.push(g);
+  }
+  let changed = false;
+  for (const g of candidates) {
+    if (await isGroupLive(g.groupId)) {
+      if (activeGroupId !== g.groupId) {
+        activeGroupId = g.groupId;
+        changed = true;
+      }
+      if (changed) await persist();
+      return g;
+    }
+    groups.delete(g.groupId);
+    snapshots.delete(g.groupId);
+    if (activeGroupId === g.groupId) activeGroupId = undefined;
+    if (pendingUserGroupId === g.groupId) pendingUserGroupId = undefined;
+    changed = true;
+  }
+  if (changed) await persist();
+  return undefined;
+}
+
+/**
+ * Resolve the tab group for a specific Pi session.
+ * Each Pi terminal owns its own isolated tab group; an unclaimed group opened via the extension icon can be claimed once.
+ */
+export async function sessionForPi(piSessionId?: string): Promise<GroupSession | undefined> {
+  if (!piSessionId || piSessionId === "none") return activeSession();
+  await load();
+  let changed = false;
+  for (const g of [...groups.values()].reverse()) {
+    if (g.piSessionId !== piSessionId) continue;
+    if (await isGroupLive(g.groupId)) {
+      return g;
+    }
+    groups.delete(g.groupId);
+    snapshots.delete(g.groupId);
+    if (activeGroupId === g.groupId) activeGroupId = undefined;
+    if (pendingUserGroupId === g.groupId) pendingUserGroupId = undefined;
+    changed = true;
+  }
+  if (pendingUserGroupId !== undefined) {
+    const pending = groups.get(pendingUserGroupId);
+    if (pending && !pending.piSessionId && (await isGroupLive(pending.groupId))) {
+      pending.piSessionId = piSessionId;
+      pendingUserGroupId = undefined;
+      await persist();
+      return pending;
+    }
+    if (pending && !(await isGroupLive(pending.groupId))) {
+      groups.delete(pending.groupId);
+      snapshots.delete(pending.groupId);
+    }
+    pendingUserGroupId = undefined;
+    changed = true;
+  }
+  if (changed) await persist();
+  return undefined;
+}
+
+export async function bindGroupToPiSession(groupId: number, piSessionId: string): Promise<void> {
+  if (!piSessionId || piSessionId === "none") return;
+  await load();
+  const g = groups.get(groupId);
+  if (!g) return;
+  g.piSessionId = piSessionId;
+  if (pendingUserGroupId === groupId) pendingUserGroupId = undefined;
+  await persist();
+}
+
+/** Create a new background tab inside a fresh Agent tab group without disturbing active tabs. */
+export async function createBackgroundSession(url = "about:blank", piSessionId?: string): Promise<GroupSession> {
+  const win = await chrome.windows.getLastFocused().catch(() => null);
+  const tab = await chrome.tabs.create({ url, windowId: win?.id, active: false });
+  if (!tab.id) throw new Error("Could not create the tab");
+  const g = await openForTab(tab.id, piSessionId);
+  activeGroupId = g.groupId;
+  await persist();
+  return g;
 }
 
 export async function sessionForGroup(groupId: number): Promise<GroupSession | undefined> {
@@ -49,23 +181,36 @@ export async function allSessions(): Promise<GroupSession[]> {
 }
 
 /** UI-02: ensure the tab belongs to a group of a session. */
-export async function openForTab(tabId: number): Promise<GroupSession> {
+export async function openForTab(tabId: number, piSessionId?: string): Promise<GroupSession> {
   await load();
   const tab = await chrome.tabs.get(tabId);
   const s = await getSettings();
+  const validSid = piSessionId && piSessionId !== "none" ? piSessionId : undefined;
   if (tab.groupId !== undefined && tab.groupId !== chrome.tabGroups.TAB_GROUP_ID_NONE) {
     const existing = groups.get(tab.groupId);
-    if (existing) return existing; // own group: nothing to do
+    if (existing) {
+      if (validSid && !existing.piSessionId) {
+        existing.piSessionId = validSid;
+        if (pendingUserGroupId === existing.groupId) pendingUserGroupId = undefined;
+        await persist();
+      } else if (!validSid && !existing.piSessionId) {
+        pendingUserGroupId = existing.groupId;
+        await persist();
+      }
+      return existing; // own group: nothing to do
+    }
     // foreign, unmanaged group: adopt it without touching title or colour
-    const g: GroupSession = { groupId: tab.groupId, mainTabId: tabId, windowId: tab.windowId, owned: false };
+    const g: GroupSession = { groupId: tab.groupId, mainTabId: tabId, windowId: tab.windowId, owned: false, ...(validSid ? { piSessionId: validSid } : {}) };
     groups.set(g.groupId, g);
+    if (!validSid) pendingUserGroupId = g.groupId;
     await persist();
     return g;
   }
   const groupId = await chrome.tabs.group({ tabIds: [tabId] });
   await chrome.tabGroups.update(groupId, { title: s.groupTitle, color: s.groupColor });
-  const g: GroupSession = { groupId, mainTabId: tabId, windowId: tab.windowId, owned: true };
+  const g: GroupSession = { groupId, mainTabId: tabId, windowId: tab.windowId, owned: true, ...(validSid ? { piSessionId: validSid } : {}) };
   groups.set(groupId, g);
+  if (!validSid) pendingUserGroupId = groupId;
   await persist();
   return g;
 }
@@ -144,6 +289,10 @@ export async function removeSession(groupId: number) {
   await load();
   groups.delete(groupId);
   snapshots.delete(groupId);
+  if (pendingUserGroupId === groupId) pendingUserGroupId = undefined;
+  if (activeGroupId === groupId) {
+    activeGroupId = groups.size > 0 ? [...groups.values()][groups.size - 1].groupId : undefined;
+  }
   await persist();
 }
 

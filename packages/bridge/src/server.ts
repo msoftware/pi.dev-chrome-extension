@@ -26,7 +26,7 @@ export interface BridgeHandlers {
   health(): Omit<HealthResponse, "paired">;
   prompt(body: PromptBody): Promise<void>;
   steer(body: PromptBody): Promise<void>;
-  abort(): Promise<void>;
+  abort(body?: { sessionId?: string }): Promise<void>;
   listSessions(): Promise<SessionSummary[]>;
   newSession(): Promise<{ id: string }>;
   sessionMessages(id: string): Promise<unknown[]>;
@@ -34,9 +34,9 @@ export interface BridgeHandlers {
   setConfig(body: ConfigBody): Promise<void>;
   toolProgress(p: ToolProgress): void;
   /** Helper-model step of `find`, used when find runs inside browser_batch. */
-  find(body: { query: string; tree: string; url: string }): Promise<{ matches: unknown[]; usage?: unknown }>;
+  find(body: { query: string; tree: string; url: string; sessionId?: string }): Promise<{ matches: unknown[]; usage?: unknown }>;
   /** SEC-09: second opinion in automatic mode. */
-  review(body: { task: string; action: string; tool: string; domain: string; screenshot?: string }): Promise<{ allow: boolean; reason?: string }>;
+  review(body: { task: string; action: string; tool: string; domain: string; screenshot?: string; sessionId?: string }): Promise<{ allow: boolean; reason?: string }>;
   /** Called when a client (re)connects to the event stream. */
   onClientConnected(): void;
 }
@@ -65,6 +65,7 @@ interface Client {
 }
 
 interface Pending {
+  sessionId: string;
   resolve(r: ToolResult): void;
   reject(e: Error): void;
   done: boolean;
@@ -181,32 +182,62 @@ export class BridgeServer {
 
   /** Sends a tool request and waits for its result, a cancel, or the deadline (API-11). */
   requestTool(req: import("@pi-browser/shared").ToolRequest, signal?: AbortSignal): Promise<ToolResult> {
+    return this.awaitToolResult(req.requestId, req.tool, req.sessionId, req.deadlineMs, true, req, signal);
+  }
+
+  /** Re-registers an in-flight tool request after leader failover without re-emitting tool_request. */
+  adoptPending(req: import("@pi-browser/shared").ToolRequest, remainingMs: number, signal?: AbortSignal): Promise<ToolResult> {
+    if (this.finished.has(req.requestId)) {
+      return Promise.reject(new Error(`Request ${req.requestId} already finished`));
+    }
+    return this.awaitToolResult(req.requestId, req.tool, req.sessionId, Math.max(1000, remainingMs), false, req, signal);
+  }
+
+  /** Cancel a pending tool request (e.g., when a follower disconnects or aborts). */
+  cancelPending(requestId: string, reason = "Aborted") {
+    const p = this.pending.get(requestId);
+    if (!p || p.done) return;
+    p.done = true;
+    this.pending.delete(requestId);
+    this.emit({ type: "tool_cancel", requestId });
+    p.reject(new Error(reason));
+  }
+
+  private awaitToolResult(
+    requestId: string,
+    tool: string,
+    sessionId: string,
+    deadlineMs: number,
+    emitRequest: boolean,
+    req: import("@pi-browser/shared").ToolRequest,
+    signal?: AbortSignal,
+  ): Promise<ToolResult> {
     return new Promise<ToolResult>((resolve, reject) => {
-      const p: Pending = { resolve, reject, done: false };
-      this.pending.set(req.requestId, p);
+      const p: Pending = { sessionId, resolve, reject, done: false };
+      this.pending.set(requestId, p);
       let timer: NodeJS.Timeout | undefined;
       const finish = (fn: () => void) => {
         if (p.done) return;
         p.done = true;
         if (timer) clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
-        this.pending.delete(req.requestId);
-        this.finished.add(req.requestId);
+        this.pending.delete(requestId);
+        this.finished.add(requestId);
         if (this.finished.size > 2000) this.finished.delete(this.finished.values().next().value as string);
         fn();
       };
       const onAbort = () => {
-        this.emit({ type: "tool_cancel", requestId: req.requestId });
+        this.emit({ type: "tool_cancel", requestId });
         finish(() => reject(new Error("Aborted")));
       };
       if (signal?.aborted) return onAbort();
       signal?.addEventListener("abort", onAbort, { once: true });
       timer = setTimeout(() => {
-        this.emit({ type: "tool_cancel", requestId: req.requestId });
-        finish(() => reject(new Error(`Browser did not answer within ${Math.round(req.deadlineMs / 1000)} s (tool ${req.tool})`)));
-      }, req.deadlineMs);
+        this.emit({ type: "tool_cancel", requestId });
+        finish(() => reject(new Error(`Browser did not answer within ${Math.round(deadlineMs / 1000)} s (tool ${tool})`)));
+      }, deadlineMs);
       p.resolve = (r) => finish(() => resolve(r));
-      this.emit({ type: "tool_request", request: req });
+      if (emitRequest) this.emit({ type: "tool_request", request: req });
     });
   }
 
@@ -243,8 +274,10 @@ export class BridgeServer {
       return json(res, 202, { ok: true });
     }
     if (path === "/v1/abort" && req.method === "POST") {
-      await h.abort();
+      const body = (await readJson(req)) as { sessionId?: string };
+      await h.abort(body);
       for (const [id, p] of [...this.pending]) {
+        if (body?.sessionId && p.sessionId !== body.sessionId) continue;
         this.emit({ type: "tool_cancel", requestId: id });
         if (!p.done) {
           p.done = true;
