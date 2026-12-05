@@ -185,6 +185,10 @@ export async function detachAll(): Promise<void> {
   await Promise.all([...attached].map((t) => detach(t)));
 }
 
+export async function detachTabs(tabIds: number[]): Promise<void> {
+  await Promise.all(tabIds.map((t) => detach(t)));
+}
+
 export function forgetTab(tabId: number) {
   attached.delete(tabId);
   states.delete(tabId);

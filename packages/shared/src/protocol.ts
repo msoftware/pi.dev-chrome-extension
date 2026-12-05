@@ -43,14 +43,14 @@ export type RunState = "started" | "ended" | "settled";
 
 export type BridgeEvent =
   | { type: "hello"; sessionId: string; model: string | null; bridgeVersion: string; /** the agent is working right now (lets a restarted extension restore its indicators) */ running?: boolean }
-  | { type: "run_state"; state: RunState; aborted?: boolean }
-  | { type: "assistant_delta"; text: string }
-  | { type: "assistant_message"; text: string; thinking?: string }
-  | { type: "user_message"; text: string; source: "terminal" | "panel" }
+  | { type: "run_state"; state: RunState; aborted?: boolean; sessionId?: string }
+  | { type: "assistant_delta"; text: string; sessionId?: string }
+  | { type: "assistant_message"; text: string; thinking?: string; sessionId?: string }
+  | { type: "user_message"; text: string; source: "terminal" | "panel"; sessionId?: string }
   | { type: "tool_request"; request: ToolRequest }
   | { type: "tool_cancel"; requestId: string }
-  | { type: "tool_activity"; phase: "start" | "end"; toolCallId: string; toolName: string; summary: string; isError?: boolean }
-  | { type: "error"; message: string }
+  | { type: "tool_activity"; phase: "start" | "end"; toolCallId: string; toolName: string; summary: string; isError?: boolean; sessionId?: string }
+  | { type: "error"; message: string; sessionId?: string }
   | { type: "heartbeat" };
 
 export interface SequencedEvent {
@@ -68,6 +68,7 @@ export interface PromptBody {
   text: string;
   attachments?: { mimeType: string; data: string; name?: string }[];
   tabContext?: TabContextEntry[];
+  sessionId?: string;
 }
 
 export interface HealthResponse {
@@ -106,6 +107,9 @@ export interface SessionSummary {
   id: string;
   name: string;
   updatedAt: number;
+  live?: boolean;
+  running?: boolean;
+  cwd?: string;
 }
 
 export interface BridgeFileConfig {

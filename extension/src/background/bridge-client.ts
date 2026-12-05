@@ -115,6 +115,7 @@ export class BridgeClient {
 
   private async loop(token: number) {
     while (this.running && token === this.loopToken) {
+      let wasConnected = false;
       try {
         const auth = await getAuth();
         this.setStatus("connecting");
@@ -126,6 +127,7 @@ export class BridgeClient {
           await this.sleep(3000, token);
           continue;
         }
+        wasConnected = true;
         await this.stream(token, auth.token);
       } catch (e: any) {
         if (!this.running || token !== this.loopToken) return;
@@ -137,8 +139,8 @@ export class BridgeClient {
         this.setStatus("disconnected", e?.message ?? String(e));
       }
       if (!this.running || token !== this.loopToken) return;
-      await this.sleep(this.backoff, token);
-      this.backoff = Math.min(this.backoff * 2, 30_000);
+      await this.sleep(wasConnected ? 150 : this.backoff, token);
+      this.backoff = wasConnected ? 1000 : Math.min(this.backoff * 2, 30_000);
     }
   }
 
@@ -210,7 +212,7 @@ export class BridgeClient {
     } catch {
       return;
     }
-    if (ev.type === "hello" && id > 0 && id < this.lastEventId) this.lastEventId = 0; // bridge restarted: its counter began again
+    if (ev.type === "hello" && id > 0 && id <= this.lastEventId) this.lastEventId = 0; // bridge restarted or leader promoted: counter began again
     if (id > 0 && id <= this.lastEventId) return; // duplicate after a reconnect
     if (Number.isFinite(id) && id > 0) {
       this.lastEventId = id;
