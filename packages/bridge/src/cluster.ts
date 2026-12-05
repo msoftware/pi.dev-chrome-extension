@@ -114,8 +114,13 @@ export function defaultIpcPath(host: string, port: number): string {
 }
 
 function writeMsg(socket: net.Socket, msg: IpcMsg) {
-  if (!socket.destroyed && socket.writable) {
-    socket.write(`${JSON.stringify(msg)}\n`);
+  if (socket.destroyed || !socket.writable || socket.writableEnded) return;
+  try {
+    socket.write(`${JSON.stringify(msg)}\n`, (err) => {
+      if (err && !socket.destroyed) socket.destroy();
+    });
+  } catch {
+    if (!socket.destroyed) socket.destroy();
   }
 }
 
@@ -468,6 +473,9 @@ export class BridgeCluster {
       ipc.once("error", reject);
       ipc.listen(ipcPath, () => {
         ipc.off("error", reject);
+        ipc.on("error", () => {
+          /* ignore transient IPC server errors after startup */
+        });
         resolve();
       });
     });
@@ -495,7 +503,10 @@ export class BridgeCluster {
       };
       const timer = setTimeout(() => done(false), 1500);
 
-      sock.once("error", () => done(false));
+      sock.on("error", () => {
+        if (!settled) done(false);
+        else if (!sock.destroyed) sock.destroy();
+      });
       sock.once("connect", () => {
         const s = this.opts.local.getSession();
         writeMsg(sock, { type: "register", clientId: this.clientId, session: { clientId: this.clientId, ...s } });
@@ -562,6 +573,9 @@ export class BridgeCluster {
 
   private handlePeerSocket(socket: net.Socket) {
     let peer: PeerConn | null = null;
+    socket.on("error", () => {
+      if (!socket.destroyed) socket.destroy();
+    });
     readLines(socket, (msg) => {
       if (msg.type === "register") {
         peer = { clientId: msg.clientId, socket, session: msg.session, requestIds: new Set() };

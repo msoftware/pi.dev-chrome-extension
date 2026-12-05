@@ -261,4 +261,64 @@ describe("BridgeCluster multi-process & failover", () => {
     const finalRes = await pendingTool;
     expect((finalRes.content[0] as any).text).toBe("survived_failover");
   });
+
+  it("survives abrupt peer disconnects and EPIPE errors during status broadcast", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cluster-epipe-"));
+    cleanupFns.push(async () => fs.rmSync(tmp, { recursive: true, force: true }));
+    const port = await freePort();
+    const ipcPath = path.join(tmp, "bridge.sock");
+    const tokenFile = path.join(tmp, "tokens.json");
+
+    const leader = makeNode(port, ipcPath, tokenFile, "sess_leader");
+    await leader.start();
+    expect(leader.currentRole).toBe("leader");
+
+    // Connect two raw IPC peers and register them.
+    const connectRawPeer = async (clientId: string) => {
+      const sock = net.createConnection(ipcPath);
+      await new Promise<void>((resolve, reject) => {
+        sock.once("error", reject);
+        sock.once("connect", () => {
+          sock.off("error", reject);
+          sock.on("error", () => {});
+          sock.write(`${JSON.stringify({ type: "register", clientId, session: { clientId, sessionId: clientId, model: "test", running: false, cwd: "/tmp" } })}\n`);
+          resolve();
+        });
+      });
+      await new Promise<void>((resolve) => {
+        let buf = "";
+        const onData = (chunk: Buffer) => {
+          buf += chunk.toString("utf8");
+          if (buf.includes('"registered"')) {
+            sock.off("data", onData);
+            resolve();
+          }
+        };
+        sock.on("data", onData);
+      });
+      return sock;
+    };
+
+    const p1 = await connectRawPeer("raw_peer_1");
+    const p2 = await connectRawPeer("raw_peer_2");
+    cleanupFns.push(async () => {
+      p1.destroy();
+      p2.destroy();
+    });
+
+    // Simulate EPIPE emitted directly on a leader-side peer socket while broadcasting.
+    const peersMap = (leader as any).peers as Map<string, { socket: net.Socket }>;
+    await until(() => peersMap.size === 2);
+    const serverSidePeer2 = peersMap.get("raw_peer_2")!.socket;
+
+    // Destroy both peers simultaneously and emit an EPIPE error on the server-side socket.
+    p1.destroy();
+    p2.destroy();
+    const epipe = Object.assign(new Error("write EPIPE"), { code: "EPIPE", errno: -32, syscall: "write" });
+    serverSidePeer2.emit("error", epipe);
+
+    await until(() => peersMap.size === 0);
+    expect(leader.currentRole).toBe("leader");
+    expect(leader.isReady).toBe(true);
+  });
 });
