@@ -113,8 +113,9 @@ export function defaultIpcPath(host: string, port: number): string {
   return path.join(os.tmpdir(), `pi-bb-${uid}-${hash}-${port}.sock`);
 }
 
-function writeMsg(socket: net.Socket, msg: IpcMsg) {
-  if (socket.destroyed || !socket.writable || socket.writableEnded) return;
+function writeMsg(socket: net.Socket | null | undefined, msg: IpcMsg) {
+  // The IPC client can be dropped (set to null) while a follower is still awaiting a local handler.
+  if (!socket || socket.destroyed || !socket.writable || socket.writableEnded) return;
   try {
     socket.write(`${JSON.stringify(msg)}\n`, (err) => {
       if (err && !socket.destroyed) socket.destroy();

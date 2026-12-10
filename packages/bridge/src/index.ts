@@ -116,6 +116,20 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
       });
     }
 
+    // Recent user inputs of this session, from any source (terminal, RPC, panel). The extension only knows
+    // prompts typed into its own panel, so reviews of agents driven from elsewhere arrived with an empty task.
+    const recentInputs: string[] = [];
+    function rememberInput(text: string | undefined) {
+      const t = (text ?? "").trim();
+      if (!t) return;
+      if (recentInputs[recentInputs.length - 1] === t) return;
+      recentInputs.push(t);
+      if (recentInputs.length > 3) recentInputs.shift();
+    }
+    function sessionTask(): string {
+      return recentInputs.join("\n\n---\n\n").slice(-6000);
+    }
+
     function sessionId(): string {
       try {
         return ctxRef?.sessionManager.getSessionId() ?? "none";
@@ -281,11 +295,13 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
           }),
           async prompt(body) {
             if (!body?.text && !body?.attachments?.length) throw new HttpError(400, "text required");
+            rememberInput(body.text);
             cluster?.emitEvent({ type: "user_message", text: body.text ?? "", source: "panel", sessionId: sessionId() });
             const idle = ctx().isIdle();
             pi.sendUserMessage(toContent(body), idle ? undefined : { deliverAs: "followUp" });
           },
           async steer(body) {
+            rememberInput(body.text);
             cluster?.emitEvent({ type: "user_message", text: body.text ?? "", source: "panel", sessionId: sessionId() });
             pi.sendUserMessage(toContent(body), { deliverAs: "steer" });
           },
@@ -310,7 +326,8 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
           },
           async review(body) {
             const c2 = ctx();
-            return runReview(c2, pickHelperModel(c2, cfg.helperModel), body, c2.signal);
+            // This process owns the session, so its own inputs are the task; the extension's value is a fallback.
+            return runReview(c2, pickHelperModel(c2, cfg.helperModel), { ...body, task: sessionTask() || body.task }, c2.signal);
           },
           onConfigSync(sync) {
             if (sync.permissionMode) permissionMode = sync.permissionMode;
@@ -367,6 +384,7 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
     });
     pi.on("input", async (e, c) => {
       ctxRef = c;
+      rememberInput(e.text);
       if (e.source === "interactive") cluster?.emitEvent({ type: "user_message", text: e.text, source: "terminal", sessionId: sessionId() });
       return { action: "continue" };
     });
