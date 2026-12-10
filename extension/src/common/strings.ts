@@ -62,6 +62,7 @@ export const STRINGS: Record<string, { en: string; de: string }> = {
   modeAsk: { en: "Ask before acting", de: "Vor Aktionen fragen" },
   modePlan: { en: "Follow a plan", de: "Plan befolgen" },
   modeAuto: { en: "Automatic", de: "Automatisch" },
+  modeAllow: { en: "Always allow", de: "Immer erlauben" },
   autoWarning: { en: "Automatic mode acts without asking; every step is checked against your task by a second model call. Sensitive sites still ask.", de: "Der automatische Modus handelt ohne Rückfrage; jeder Schritt wird per zweitem Modellaufruf gegen Ihre Aufgabe geprüft. Sensible Seiten fragen weiterhin." },
   lockedByPolicy: { en: "Set by your organization's policy", de: "Durch die Richtlinie Ihrer Organisation festgelegt" },
   attachments: { en: "Attachments", de: "Anhänge" },

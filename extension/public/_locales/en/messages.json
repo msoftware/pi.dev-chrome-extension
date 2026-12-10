@@ -183,6 +183,9 @@
   "modeAuto": {
     "message": "Automatic"
   },
+  "modeAllow": {
+    "message": "Always allow"
+  },
   "autoWarning": {
     "message": "Automatic mode acts without asking; every step is checked against your task by a second model call. Sensitive sites still ask."
   },

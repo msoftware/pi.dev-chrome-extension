@@ -101,7 +101,7 @@ export interface ConfigBody {
   permissionMode?: PermissionMode;
 }
 
-export type PermissionMode = "ask" | "plan" | "auto";
+export type PermissionMode = "ask" | "plan" | "auto" | "allow";
 
 export interface SessionSummary {
   id: string;
