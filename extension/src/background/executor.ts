@@ -19,7 +19,7 @@ import { readConsole, readNetwork, uploadImage, fileUpload, resizeWindow } from 
 import { formInput, getPageText, getRects, readPage, runJavaScript } from "./page-tools";
 import type { PermissionManager } from "./permissions";
 import { preCheck, SafetyError } from "./security";
-import { addTabToGroup, assertInGroup, beginAgentAction, endAgentAction, groupOfTab, sessionForGroup, tabContext, takeChangeNote, type GroupSession } from "./tab-groups";
+import { addTabToGroup, assertInGroup, beginAgentAction, bindGroupToPiSession, endAgentAction, groupOfTab, removeSession, tabContext, takeChangeNote, type GroupSession } from "./tab-groups";
 import type { GifRecorder } from "./gif";
 import { sendIndicator } from "./indicators";
 import { getShot } from "../common/idb";
@@ -28,14 +28,16 @@ export interface ExecutorDeps {
   perms: PermissionManager;
   sendProgress(p: ToolProgress): void;
   onLog(e: ToolLogEntry): void;
-  /** Group of the panel that most recently sent a prompt. */
-  activeGroupId(): number | undefined;
+  /** Resolve the tab group for a given Pi session, restoring from storage across worker restarts. */
+  sessionForPi(piSessionId?: string): Promise<GroupSession | undefined>;
+  /** Open a new background tab inside a fresh Agent tab group bound to the Pi session. */
+  createBackgroundSession(url?: string, piSessionId?: string): Promise<GroupSession>;
   piSessionId(): string;
   gif: GifRecorder;
   runShortcut(id: string): Promise<string>;
   /** Bridge-side helpers for batch/auto mode. */
-  bridgeFind(query: string, tree: string, url: string): Promise<{ matches: { ref: string; role?: string; name?: string; why?: string }[] }>;
-  bridgeReview(r: { task: string; action: string; tool: string; domain: string; screenshot?: string }): Promise<{ allow: boolean; reason?: string }>;
+  bridgeFind(query: string, tree: string, url: string, sessionId?: string): Promise<{ matches: { ref: string; role?: string; name?: string; why?: string }[] }>;
+  bridgeReview(r: { task: string; action: string; tool: string; domain: string; screenshot?: string; sessionId?: string }): Promise<{ allow: boolean; reason?: string }>;
   lastUserPrompt(): string;
   ensureIndicators(tabId: number): Promise<void>;
 }
@@ -91,30 +93,81 @@ export class ToolExecutor {
     }
   }
 
-  private async resolveGroup(args: Record<string, unknown>): Promise<GroupSession> {
+  private async resolveGroup(args: Record<string, unknown>, reqSessionId?: string): Promise<GroupSession> {
     const tabId = typeof args.tabId === "number" ? args.tabId : undefined;
+    const validSid = reqSessionId && reqSessionId !== "none" ? reqSessionId : undefined;
     if (tabId !== undefined) {
       const g = await groupOfTab(tabId);
       if (!g) throw new ToolError(`Tab ${tabId} is not part of an agent tab group. Call tabs_context to list the tabs you may use.`);
+      if (g.piSessionId && validSid && g.piSessionId !== validSid) {
+        throw new ToolError(`Tab ${tabId} belongs to a different Pi session's tab group. Call tabs_context to list the tabs of your own session.`);
+      }
+      if (!g.piSessionId && validSid) {
+        await bindGroupToPiSession(g.groupId, validSid);
+        g.piSessionId = validSid;
+      }
       return g;
     }
-    const gid = this.deps.activeGroupId();
-    const g = gid !== undefined ? await sessionForGroup(gid) : undefined;
+    const g = await this.deps.sessionForPi(reqSessionId);
     if (!g) throw new ToolError("No browser session is open. Ask the user to click the extension icon on a tab to start a session.");
     return g;
   }
 
   private async run(req: ToolRequest, signal: AbortSignal, settings: Awaited<ReturnType<typeof getSettings>>, shots: string[], entry: ToolLogEntry) {
-    const group = await this.resolveGroup(req.args);
+    if (req.tool === "tabs_context" && typeof req.args.tabId !== "number") {
+      const existing = await this.deps.sessionForPi(req.sessionId);
+      if (!existing) {
+        return {
+          content: [text("No agent tab group is open for this session yet. Call tabs_create to open a new background tab in an Agent group, or ask the user to click the Browser Agent extension icon on an existing tab to share it.")],
+          details: { tabs: [] },
+          group: undefined,
+        };
+      }
+    }
+    if (req.tool === "tabs_create" && typeof req.args.tabId !== "number") {
+      const existing = await this.deps.sessionForPi(req.sessionId);
+      if (!existing) {
+        return this.createSessionAndTab(req, signal, settings, shots, entry);
+      }
+    }
+    const group = await this.resolveGroup(req.args, req.sessionId);
     const env = this.makeEnv(req, req.toolCallId, signal, group, settings, shots, entry, false);
     const out = await this.dispatch(env, req.tool, req.args);
     return { ...out, group };
+  }
+
+  /** Start a background Agent tab group on demand when tabs_create is called without an active session. */
+  private async createSessionAndTab(req: ToolRequest, signal: AbortSignal, settings: Awaited<ReturnType<typeof getSettings>>, shots: string[], entry: ToolLogEntry) {
+    let url: string | undefined;
+    if (req.args.url) {
+      url = normalizeUrl(String(req.args.url));
+      if (!isHttpUrl(url) && url !== "about:blank") throw new ToolError("Only http(s) URLs can be opened.");
+    }
+    const group = await this.deps.createBackgroundSession("about:blank", req.sessionId);
+    const env = this.makeEnv(req, req.toolCallId, signal, group, settings, shots, entry, false);
+    if (url) {
+      try {
+        await env.authorize({ tool: "tabs_create", args: { url }, tabUrl: "", targetUrl: url, preview: `Open a new tab: ${url}` });
+      } catch (e) {
+        await chrome.tabs.remove(group.mainTabId).catch(() => {});
+        await removeSession(group.groupId).catch(() => {});
+        throw e;
+      }
+      await chrome.tabs.update(group.mainTabId, { url });
+      await waitForLoad(group.mainTabId, 30_000);
+    }
+    return {
+      content: [text(`Created tab ${group.mainTabId}${url ? ` at ${url}` : ""} in a new Agent tab group.`)],
+      details: { tabId: group.mainTabId },
+      group,
+    };
   }
 
   private makeEnv(req: ToolRequest, toolCallId: string, signal: AbortSignal, group: GroupSession, settings: Awaited<ReturnType<typeof getSettings>>, shots: string[], entry: ToolLogEntry, inBatch: boolean): ToolEnv {
     const deps = this.deps;
     const expected = new Map<number, string>(); // tab -> domain it was on when its action was authorised (SEC-08)
     let activeTab: number | undefined;
+    const envSessionId = req.sessionId && req.sessionId !== "none" ? req.sessionId : deps.piSessionId();
     const env: ToolEnv = {
       setActiveTab: (id) => {
         activeTab = id;
@@ -125,7 +178,7 @@ export class ToolExecutor {
       group,
       perms: deps.perms,
       settings,
-      sessionId: deps.piSessionId(),
+      sessionId: envSessionId,
       shots,
       inBatch,
       progress: (message, index, total) => {
@@ -150,7 +203,7 @@ export class ToolExecutor {
           signal,
         });
         if (x.tabUrl && isHttpUrl(x.tabUrl) && !x.targetUrl && activeTab !== undefined) expected.set(activeTab, registrableDomain(x.tabUrl));
-        await audit({ sessionId: deps.piSessionId(), tool, action: String((args as any).action ?? tool), domain: r.domain, decision: r.decision, result: r.allowed ? "ok" : "denied", note: r.allowed ? undefined : r.reason });
+        await audit({ sessionId: envSessionId, tool, action: String((args as any).action ?? tool), domain: r.domain, decision: r.decision, result: r.allowed ? "ok" : "denied", note: r.allowed ? undefined : r.reason });
         if (!r.allowed) throw new ToolError(r.reason ?? "Not permitted");
         // SEC-09: in automatic mode every consequential action gets a second look.
         if (r.decision === "auto" && (await deps.perms.mode()) === "auto" && isMutatingAction(tool, args as any)) {
@@ -179,7 +232,7 @@ export class ToolExecutor {
     }
     let verdict: { allow: boolean; reason?: string };
     try {
-      verdict = await this.deps.bridgeReview({ task: this.deps.lastUserPrompt(), action: x.preview, tool, domain, screenshot });
+      verdict = await this.deps.bridgeReview({ task: this.deps.lastUserPrompt(), action: x.preview, tool, domain, screenshot, sessionId: env.sessionId });
     } catch {
       return; // review unavailable: fall back to the user's chosen automatic mode
     }
@@ -383,7 +436,7 @@ export class ToolExecutor {
     await env.authorize({ tool: "find", args: { query: a.query }, tabUrl: tab.url ?? "", preview: `Search the page: ${a.query}` });
     const tree = await readPage(env, tab.id!, { filter: "all", depth: 30, max_chars: 120_000 });
     const treeText = String((tree.details as any)?.tree ?? "");
-    const { matches } = await this.deps.bridgeFind(String(a.query), treeText, tab.url ?? "");
+    const { matches } = await this.deps.bridgeFind(String(a.query), treeText, tab.url ?? "", env.sessionId);
     const rr = matches.length ? await getRects(tab.id!, matches.map((m) => m.ref)) : null;
     const rects = ((rr?.details as any)?.rects ?? {}) as Record<string, { x: number; y: number; w: number; h: number } | null>;
     if (!matches.length) return { content: [text("No matching elements found.")] };

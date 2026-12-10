@@ -16,30 +16,45 @@ export class TokenStore {
   private devices: DeviceRecord[] = [];
   private code: { value: string; expires: number; attempts: number } | null = null;
   private file: string;
+  private lastMtimeMs = -1;
 
   constructor(file?: string) {
     this.file = file ?? path.join(agentDir(), "browser-bridge-tokens.json");
+    this.reloadIfChanged();
+  }
+
+  /** Reload tokens from disk if another process paired or revoked a browser. */
+  reloadIfChanged() {
     try {
+      const st = fs.statSync(this.file);
+      if (st.mtimeMs === this.lastMtimeMs) return;
       this.devices = JSON.parse(fs.readFileSync(this.file, "utf8")) as DeviceRecord[];
+      this.lastMtimeMs = st.mtimeMs;
     } catch {
-      this.devices = [];
+      /* keep current list when file does not exist yet */
     }
   }
 
   private persist() {
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(this.file, JSON.stringify(this.devices, null, 2), { mode: 0o600 });
+      const dir = path.dirname(this.file);
+      fs.mkdirSync(dir, { recursive: true });
+      const tmp = path.join(dir, `.tokens-${process.pid}-${crypto.randomBytes(4).toString("hex")}.tmp`);
+      fs.writeFileSync(tmp, JSON.stringify(this.devices, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, this.file);
+      this.lastMtimeMs = fs.statSync(this.file).mtimeMs;
     } catch {
       /* keep in memory */
     }
   }
 
   get paired(): boolean {
+    this.reloadIfChanged();
     return this.devices.length > 0;
   }
 
   listDevices(): { id: string; label: string; createdAt: number }[] {
+    this.reloadIfChanged();
     return this.devices.map(({ id, label, createdAt }) => ({ id, label, createdAt }));
   }
 
@@ -68,6 +83,7 @@ export class TokenStore {
       return null;
     }
     this.code = null;
+    this.reloadIfChanged();
     const token = crypto.randomBytes(32).toString("base64url");
     const rec: DeviceRecord = { id: crypto.randomBytes(6).toString("hex"), label: label.slice(0, 60) || "Browser", hash: hash(token), createdAt: now };
     this.devices.push(rec);
@@ -77,6 +93,7 @@ export class TokenStore {
 
   /** Returns the device id for a valid token. */
   verify(token: string): string | null {
+    this.reloadIfChanged();
     const h = Buffer.from(hash(token));
     for (const d of this.devices) {
       const dh = Buffer.from(d.hash);
@@ -86,6 +103,7 @@ export class TokenStore {
   }
 
   revoke(deviceId?: string): number {
+    this.reloadIfChanged();
     const before = this.devices.length;
     this.devices = deviceId ? this.devices.filter((d) => d.id !== deviceId) : [];
     this.persist();

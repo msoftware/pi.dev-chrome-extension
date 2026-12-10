@@ -183,6 +183,9 @@
   "modeAuto": {
     "message": "Automatisch"
   },
+  "modeAllow": {
+    "message": "Immer erlauben"
+  },
   "autoWarning": {
     "message": "Der automatische Modus handelt ohne Rückfrage; jeder Schritt wird per zweitem Modellaufruf gegen Ihre Aufgabe geprüft. Sensible Seiten fragen weiterhin."
   },

@@ -8,7 +8,7 @@ import type { PanelMsg, StatusInfo, HistoryMessage } from "../common/messages";
 import { log, setDebug } from "../common/log";
 import { getAuth, getSettings, getShortcuts, saveSettings, type Shortcut } from "../common/storage";
 import { BridgeClient, BridgeError } from "./bridge-client";
-import { detachAll, forgetTab, installListeners, noteTabUrl, onDetached, onDialog, tabState } from "./cdp";
+import { detachAll, detachTabs, forgetTab, installListeners, noteTabUrl, onDetached, onDialog, tabState } from "./cdp";
 import { noteNewTab } from "./computer";
 import { cancelAll, cancelRequest, ToolExecutor } from "./executor";
 import { GifRecorder } from "./gif";
@@ -27,7 +27,7 @@ const perms = new PermissionManager(hub);
 const gif = new GifRecorder();
 
 let running = false;
-let activeGroupId: number | undefined;
+const runningSessions = new Set<string>();
 let lastPrompt = "";
 let piSessionId = "none";
 const staticHidden = new Set<number>();
@@ -42,11 +42,12 @@ const executor = new ToolExecutor({
   perms,
   sendProgress: (p) => void bridgeRequest("POST", "/v1/tool-progress", p).catch(() => {}),
   onLog: (entry) => hub.broadcast({ t: "tool_log", entry }),
-  activeGroupId: () => activeGroupId,
+  sessionForPi: (sid) => groups.sessionForPi(sid),
+  createBackgroundSession: (url, sid) => groups.createBackgroundSession(url, sid),
   piSessionId: () => piSessionId,
   gif,
   runShortcut: (id) => runShortcut(id),
-  bridgeFind: (query, tree, url) => bridgeRequest("POST", "/v1/find", { query, tree, url }),
+  bridgeFind: (query, tree, url, sessionId) => bridgeRequest("POST", "/v1/find", { query, tree, url, sessionId }),
   bridgeReview: (r) => bridgeRequest("POST", "/v1/review", r),
   lastUserPrompt: () => lastPrompt,
   ensureIndicators: async (tabId) => {
@@ -179,45 +180,66 @@ async function groupTabIds(groupId: number): Promise<number[]> {
   return (await groups.tabsOfGroup(groupId)).map((t) => t.id!).filter((x) => x !== undefined);
 }
 
-async function onRunStarted() {
+async function onRunStarted(sessionId?: string) {
+  const sid = (sessionId && sessionId !== "none" ? sessionId : undefined) ?? (piSessionId !== "none" ? piSessionId : undefined);
+  if (sid) runningSessions.add(sid);
   running = true;
   staticHidden.clear();
   void broadcastStatus();
-  const gid = activeGroupId;
-  if (gid === undefined) return;
-  const s = await groups.sessionForGroup(gid);
-  if (s?.owned) void groups.setGroupStatus(gid, "working");
-  for (const id of await groupTabIds(gid)) {
+  const s = sid ? await groups.sessionForPi(sid) : await groups.activeSession();
+  if (!s) return;
+  if (s.owned) void groups.setGroupStatus(s.groupId, "working");
+  for (const id of await groupTabIds(s.groupId)) {
     void sendIndicator(id, { type: "HIDE_STATIC_INDICATOR" });
     void sendIndicator(id, { type: "SHOW_AGENT_INDICATORS" });
   }
 }
 
-async function onSettled(aborted: boolean) {
-  running = false;
+async function onSettled(aborted: boolean, sessionId?: string) {
+  const sid = (sessionId && sessionId !== "none" ? sessionId : undefined) ?? (piSessionId !== "none" ? piSessionId : undefined);
+  if (sid) runningSessions.delete(sid);
+  else runningSessions.clear();
+  running = runningSessions.size > 0;
   void broadcastStatus();
-  await detachAll(); // INP-03
+
+  const targetGroup = sid ? await groups.sessionForPi(sid) : await groups.activeSession();
+  if (!running) {
+    await detachAll(); // INP-03
+  } else if (targetGroup) {
+    await detachTabs(await groupTabIds(targetGroup.groupId));
+  }
+
+  const gid = targetGroup?.groupId ?? (await groups.getActiveGroupId());
   for (const g of await groups.allSessions()) {
+    if (targetGroup && g.groupId !== targetGroup.groupId) continue;
     for (const id of await groupTabIds(g.groupId)) {
       void sendIndicator(id, { type: "HIDE_AGENT_INDICATORS" });
-      if (!staticHidden.has(g.groupId) && g.groupId === activeGroupId) void sendIndicator(id, { type: "SHOW_STATIC_INDICATOR" });
+      if (!staticHidden.has(g.groupId) && g.groupId === gid) void sendIndicator(id, { type: "SHOW_STATIC_INDICATOR" });
     }
-    if (g.owned) void groups.setGroupStatus(g.groupId, g.groupId === activeGroupId && !aborted ? "done" : "idle");
+    if (g.owned) void groups.setGroupStatus(g.groupId, g.groupId === gid && !aborted ? "done" : "idle");
   }
-  if (activeGroupId !== undefined && !aborted) {
-    const s = await groups.sessionForGroup(activeGroupId);
-    if (s) void hub.notifyIfBackground(s.mainTabId, "done");
+  if (targetGroup && !aborted) {
+    void hub.notifyIfBackground(targetGroup.mainTabId, "done");
   }
 }
 
 /** SEC-13 */
-async function stopAgent() {
-  cancelAll();
-  hub.denyAll();
-  const abort = bridgeRequest("POST", "/v1/abort").catch(() => {});
-  await detachAll();
-  for (const g of await groups.allSessions()) {
-    for (const id of await groupTabIds(g.groupId)) void sendIndicator(id, { type: "HIDE_AGENT_INDICATORS" });
+async function stopAgent(sessionId?: string) {
+  const sid = sessionId && sessionId !== "none" ? sessionId : undefined;
+  if (!sid) {
+    cancelAll();
+    hub.denyAll();
+  }
+  const abort = bridgeRequest("POST", "/v1/abort", sid ? { sessionId: sid } : undefined).catch(() => {});
+  const target = sid ? await groups.sessionForPi(sid) : undefined;
+  if (target) {
+    await detachTabs(await groupTabIds(target.groupId));
+    for (const id of await groupTabIds(target.groupId)) void sendIndicator(id, { type: "HIDE_AGENT_INDICATORS" });
+  } else {
+    await detachAll();
+    for (const g of await groups.allSessions()) {
+      for (const id of await groupTabIds(g.groupId)) void sendIndicator(id, { type: "HIDE_AGENT_INDICATORS" });
+    }
   }
   await abort;
 }
@@ -229,14 +251,14 @@ bridge.onEvent((ev: BridgeEvent) => {
     case "hello":
       piSessionId = ev.sessionId;
       // after a service-worker restart pi may be mid-run: restore (or drop) indicators accordingly
-      if (ev.running === true && !running) void onRunStarted();
-      else if (ev.running === false && running) void onSettled(false);
+      if (ev.running === true) void onRunStarted(ev.sessionId);
+      else if (ev.running === false && runningSessions.has(ev.sessionId)) void onSettled(false, ev.sessionId);
       void broadcastStatus();
       void refreshPanel();
       break;
     case "run_state":
-      if (ev.state === "started") void onRunStarted();
-      else if (ev.state === "settled") void onSettled(!!ev.aborted);
+      if (ev.state === "started") void onRunStarted(ev.sessionId);
+      else if (ev.state === "settled") void onSettled(!!ev.aborted, ev.sessionId);
       hub.broadcast({ t: "event", event: ev });
       break;
     case "tool_request":
@@ -262,7 +284,13 @@ hub.onDisconnect(async (c) => {
   // SEC-13: closing the panel stops the run that belongs to it.
   if (c.tabId < 0) return;
   const g = await groups.sessionForMainTab(c.tabId);
-  if (g && running && g.groupId === activeGroupId && !hub.panelOpenFor(c.tabId)) void stopAgent();
+  if (!g || hub.panelOpenFor(c.tabId)) return;
+  if (g.piSessionId) {
+    if (runningSessions.has(g.piSessionId)) void stopAgent(g.piSessionId);
+  } else {
+    const gid = await groups.getActiveGroupId();
+    if (running && g.groupId === gid) void stopAgent();
+  }
 });
 
 let recording: { tabId: number; steps: RecStep[] } | null = null;
@@ -272,7 +300,7 @@ hub.onMessage(async (m: PanelMsg, c) => {
     switch (m.t) {
       case "hello": {
         const g = await groups.sessionForMainTab(m.tabId);
-        if (g) activeGroupId ??= g.groupId;
+        if (g && (await groups.getActiveGroupId()) === undefined) await groups.setActiveGroupId(g.groupId);
         await refreshPanel(c);
         hub.send(c, { t: "tabs", tabs: g ? await groups.tabContext(g.groupId) : [] });
         break;
@@ -293,21 +321,21 @@ hub.onMessage(async (m: PanelMsg, c) => {
         break;
       case "prompt":
       case "steer": {
-        const g = await groups.openForTab(c.tabId);
-        activeGroupId = g.groupId;
+        const g = await groups.openForTab(c.tabId, piSessionId);
+        await groups.setActiveGroupId(g.groupId);
         let text = m.text;
         const attachments: PromptBody["attachments"] = [];
         if (m.t === "prompt" && m.attachments?.length) {
           for (const a of m.attachments) {
             const id = newShotId();
-            await putShot({ id, sessionId: piSessionId, tabId: c.tabId, ts: Date.now(), mime: a.mimeType, width: 0, height: 0, bytes: Math.floor((a.data.length * 3) / 4), data: a.data });
+            await putShot({ id, sessionId: g.piSessionId ?? piSessionId, tabId: c.tabId, ts: Date.now(), mime: a.mimeType, width: 0, height: 0, bytes: Math.floor((a.data.length * 3) / 4), data: a.data });
             text += `\n[Attached image ${a.name ?? ""} - image id ${id}]`;
             attachments.push(a);
           }
         }
         lastPrompt = m.text;
         await groups.takeChangeNote(g.groupId).catch(() => null); // set the baseline; the prompt carries the tab context itself
-        const body: PromptBody = { text, attachments, tabContext: await groups.tabContext(g.groupId) };
+        const body: PromptBody = { text, attachments, tabContext: await groups.tabContext(g.groupId), ...(g.piSessionId ? { sessionId: g.piSessionId } : {}) };
         await bridgeRequest("POST", m.t === "steer" ? "/v1/steer" : "/v1/prompt", body);
         break;
       }
@@ -427,7 +455,7 @@ async function runShortcut(id: string, params?: Record<string, string>, tabId?: 
   const missing = (s.params ?? []).filter((p) => !(params && p in params));
   if (missing.length && !running) throw new Error(`Shortcut needs parameters: ${missing.join(", ")}`);
   const text = expandPrompt(s.prompt, params);
-  let gid = activeGroupId;
+  let gid = await groups.getActiveGroupId();
   if (tabId !== undefined) gid = (await groups.openForTab(tabId)).groupId;
   if (gid === undefined) {
     // scheduled run without a session: open a fresh tab as the agent's workspace
@@ -439,7 +467,7 @@ async function runShortcut(id: string, params?: Record<string, string>, tabId?: 
       /* panel opens on the next user click */
     }
   }
-  activeGroupId = gid;
+  await groups.setActiveGroupId(gid);
   lastPrompt = text;
   await bridgeRequest("POST", "/v1/prompt", { text, tabContext: await groups.tabContext(gid) });
   return `Started shortcut "${s.name}".`;
@@ -507,8 +535,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       void (async () => {
         const tabId = sender.tab?.id;
         const g = tabId !== undefined ? await groups.groupOfTab(tabId) : undefined;
-        if (g && running && g.groupId === activeGroupId && !msg.active) sendResponse({ restore: "show" });
-        else if (msg.active && (!running || !g)) sendResponse({ restore: "hide" });
+        const gid = await groups.getActiveGroupId();
+        const isGroupRunning = g ? (g.piSessionId ? runningSessions.has(g.piSessionId) : running && g.groupId === gid) : false;
+        if (g && isGroupRunning && !msg.active) sendResponse({ restore: "show" });
+        else if (msg.active && (!isGroupRunning || !g)) sendResponse({ restore: "hide" });
         else sendResponse({});
       })();
       return true;
@@ -552,8 +582,8 @@ function openPanel(tabId: number) {
   chrome.sidePanel.open({ tabId }).catch((e) => console.warn("sidePanel.open failed", e));
   void groups
     .openForTab(tabId)
-    .then((g) => {
-      activeGroupId = g.groupId;
+    .then(async (g) => {
+      await groups.setActiveGroupId(g.groupId);
       bridge.nudge();
     })
     .catch((e) => console.warn("group setup failed", e));
@@ -589,7 +619,7 @@ chrome.notifications.onClicked.addListener(async (id) => {
   // UI-19: a click focuses the tab that needs attention
   const m = /^(?:done|approval):(\d+)?/.exec(id);
   let tabId = m?.[1] ? Number(m[1]) : undefined;
-  if (tabId === undefined && activeGroupId !== undefined) tabId = (await groups.sessionForGroup(activeGroupId))?.mainTabId;
+  if (tabId === undefined) tabId = (await groups.activeSession())?.mainTabId;
   if (tabId === undefined) return;
   try {
     const tab = await chrome.tabs.update(tabId, { active: true });
@@ -626,7 +656,9 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   }
   if (info.status === "complete" && running) {
     const g = await groups.groupOfTab(tabId);
-    if (g && g.groupId === activeGroupId) void sendIndicator(tabId, { type: "SHOW_AGENT_INDICATORS" });
+    const gid = await groups.getActiveGroupId();
+    const isGroupRunning = g ? (g.piSessionId ? runningSessions.has(g.piSessionId) : g.groupId === gid) : false;
+    if (g && isGroupRunning) void sendIndicator(tabId, { type: "SHOW_AGENT_INDICATORS" });
   }
   if (info.groupId !== undefined) hub.sendToTab(tabId, { t: "tabs", tabs: [] }); // panel refetches on its own
 });
@@ -637,9 +669,9 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   groups.forgetAgentActions(tabId);
   const g = await groups.sessionForMainTab(tabId);
   if (g) {
-    if (running && g.groupId === activeGroupId) void stopAgent();
+    if (g.piSessionId && runningSessions.has(g.piSessionId)) void stopAgent(g.piSessionId);
+    else if (!g.piSessionId && running && g.groupId === (await groups.getActiveGroupId())) void stopAgent();
     await groups.removeSession(g.groupId);
-    if (activeGroupId === g.groupId) activeGroupId = undefined;
   }
 });
 

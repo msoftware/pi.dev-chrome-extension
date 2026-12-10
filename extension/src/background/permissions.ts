@@ -131,7 +131,7 @@ export class PermissionManager {
     const cat = categorizeDomain(domain, p.policy);
     if (cat === "blocked") return false;
     if (cat === "allowed") return true;
-    if (p.mode === "auto" && cat !== "always_ask") return true;
+    if ((p.mode === "auto" || p.mode === "allow") && cat !== "always_ask") return true;
     if (p.mode === "plan" && this.planDomains.get(groupId)?.has(domain)) return true;
     const g = await this.always();
     if (g.some((x) => x.domain === domain)) return true;

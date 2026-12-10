@@ -402,6 +402,7 @@ export function Composer(props: {
             <option value="ask">{t("modeAsk")}</option>
             <option value="plan">{t("modePlan")}</option>
             <option value="auto">{t("modeAuto")}</option>
+            <option value="allow">{t("modeAllow")}</option>
           </select>
         </label>
       </div>

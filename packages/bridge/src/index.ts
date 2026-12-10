@@ -26,9 +26,10 @@ import {
   type ToolResult,
 } from "@pi-browser/shared";
 import { resolveConfig, type ResolvedConfig } from "./config";
+import { BridgeCluster, type ClusterStatus } from "./cluster";
 import { formatMatches, pickHelperModel, runFind, runReview } from "./find";
 import { Logger } from "./logger";
-import { BridgeServer, HttpError } from "./server";
+import { HttpError } from "./server";
 import { TokenStore } from "./token-store";
 import { checkUploadPaths } from "./upload-paths";
 
@@ -40,6 +41,8 @@ export interface BridgeOptions {
   /** Provided by the headless host (API-02), which can replace sessions. */
   controller?: SessionController;
   tokenFile?: string;
+  /** Override IPC socket path for multi-process clustering; pass null to disable. */
+  ipcPath?: string | null;
   /** Where messages for the operator go when there is no terminal UI (the headless host prints them). */
   onNotify?: (message: string, level: "info" | "warning" | "error") => void;
   /** Create a pairing code when the bridge starts (host mode has no /browser command to type). */
@@ -56,17 +59,27 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
     const tokens = new TokenStore(options.tokenFile);
     const log = new Logger(false);
     let cfg: ResolvedConfig = resolveConfig(undefined);
-    let server: BridgeServer | null = null;
+    let cluster: BridgeCluster | null = null;
     let ctxRef: ExtensionContext | null = null;
     let toolsOff = false;
     let jsOff = false; // the extension reports the JavaScript tool as disabled (policy or setting)
     let permissionMode: PermissionMode = "ask";
-    let startError: string | null = null;
-    const progress = new Map<string, (msg: string) => void>();
 
     const notify = (c: ExtensionContext, message: string, level: "info" | "warning" | "error" = "info") => {
       if (options.onNotify) options.onNotify(message, level);
       else c.ui.notify(message, level);
+    };
+
+    const updateFooter = (st: ClusterStatus) => {
+      const c = ctxRef;
+      if (!c || !c.hasUI || options.onNotify) return;
+      if (st.role === "offline") {
+        c.ui.setStatus?.("browser", "browser off");
+        return;
+      }
+      const roleTag = st.role === "follower" ? " (shared)" : st.peerCount > 1 ? ` (${st.peerCount} sessions)` : "";
+      const pairTag = st.paired ? "" : " (not paired)";
+      c.ui.setStatus?.("browser", `browser :${st.actualPort}${roleTag}${pairTag}`);
     };
 
     const ctx = (): ExtensionContext => {
@@ -87,7 +100,7 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
         promptSnippet: `${def.name}: ${def.description.split(". ")[0]}`,
         executionMode: "sequential",
         async execute(toolCallId, params: any, signal, onUpdate, c) {
-          if (!server) throw new Error("Browser bridge is not running. Use /browser to check its status.");
+          if (!cluster?.isReady) throw new Error("Browser bridge is not running. Use /browser to check its status.");
           if (cfg.disabledTools.includes(def.name)) throw new Error(`The ${def.name} tool is disabled in the bridge configuration.`);
           const args = (params ?? {}) as Record<string, unknown>;
           const emitProgress = (message: string) => onUpdate?.({ content: [{ type: "text", text: message }], details: undefined });
@@ -101,6 +114,20 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
           return toAgentResult(def.name, res);
         },
       });
+    }
+
+    // Recent user inputs of this session, from any source (terminal, RPC, panel). The extension only knows
+    // prompts typed into its own panel, so reviews of agents driven from elsewhere arrived with an empty task.
+    const recentInputs: string[] = [];
+    function rememberInput(text: string | undefined) {
+      const t = (text ?? "").trim();
+      if (!t) return;
+      if (recentInputs[recentInputs.length - 1] === t) return;
+      recentInputs.push(t);
+      if (recentInputs.length > 3) recentInputs.shift();
+    }
+    function sessionTask(): string {
+      return recentInputs.join("\n\n---\n\n").slice(-6000);
     }
 
     function sessionId(): string {
@@ -118,7 +145,7 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
       signal: AbortSignal | undefined,
       onProgress?: (m: string) => void,
     ): Promise<ToolResult> {
-      if (!server) throw new Error("Browser bridge is not running");
+      if (!cluster) throw new Error("Browser bridge is not running");
       const req: ToolRequest = {
         requestId: `req_${crypto.randomBytes(8).toString("hex")}`,
         toolCallId,
@@ -127,15 +154,10 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
         sessionId: sessionId(),
         deadlineMs: deadlineFor(tool, args),
       };
-      if (onProgress) progress.set(req.requestId, onProgress);
-      try {
-        log.debug("tool_request", { tool, args });
-        const r = await server.requestTool(req, signal);
-        log.debug("tool_result", { tool, ok: r.ok });
-        return r;
-      } finally {
-        progress.delete(req.requestId);
-      }
+      log.debug("tool_request", { tool, args, sessionId: req.sessionId });
+      const r = await cluster.callTool(req, signal, onProgress);
+      log.debug("tool_result", { tool, ok: r.ok });
+      return r;
     }
 
     /** API-12: 1:1 content mapping; ok:false -> thrown error so pi marks the result failed. */
@@ -251,27 +273,36 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
 
     // ---- lifecycle ---------------------------------------------------------------------------------------------------------
     async function startServer(c: ExtensionContext) {
-      if (server) return;
+      if (cluster) return;
       cfg = resolveConfig(pi.getFlag("browser-port"), pi.getFlag("browser-host"));
       log.setEnabled(cfg.debug);
       for (const w of cfg.warnings) notify(c, `pi-browser-bridge: ${w}`, "warning");
-      const s = new BridgeServer({
+      const cl = new BridgeCluster({
         port: cfg.port,
         host: cfg.host,
         allowedHosts: cfg.allowedHosts,
         extensionIds: cfg.extensionIds,
+        piVersion: PI_VERSION,
         tokens,
         log,
-        handlers: {
-          health: () => ({ bridgeVersion: BRIDGE_VERSION, piVersion: PI_VERSION, model: currentModelId(), sessionId: sessionId(), running: ctxRef ? !ctxRef.isIdle() : false }),
+        ipcPath: options.ipcPath,
+        local: {
+          getSession: () => ({
+            sessionId: sessionId(),
+            model: currentModelId(),
+            running: ctxRef ? !ctxRef.isIdle() : false,
+            cwd: ctxRef?.cwd ?? process.cwd(),
+          }),
           async prompt(body) {
             if (!body?.text && !body?.attachments?.length) throw new HttpError(400, "text required");
-            server?.emit({ type: "user_message", text: body.text ?? "", source: "panel" });
+            rememberInput(body.text);
+            cluster?.emitEvent({ type: "user_message", text: body.text ?? "", source: "panel", sessionId: sessionId() });
             const idle = ctx().isIdle();
             pi.sendUserMessage(toContent(body), idle ? undefined : { deliverAs: "followUp" });
           },
           async steer(body) {
-            server?.emit({ type: "user_message", text: body.text ?? "", source: "panel" });
+            rememberInput(body.text);
+            cluster?.emitEvent({ type: "user_message", text: body.text ?? "", source: "panel", sessionId: sessionId() });
             pi.sendUserMessage(toContent(body), { deliverAs: "steer" });
           },
           async abort() {
@@ -288,56 +319,53 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
           models,
           setConfig,
           async find(body) {
-            const c = ctx();
-            const helper = pickHelperModel(c, cfg.helperModel);
-            const { matches, usage } = await runFind(c, helper, String(body.query ?? ""), String(body.tree ?? ""), String(body.url ?? ""), c.signal);
+            const c2 = ctx();
+            const helper = pickHelperModel(c2, cfg.helperModel);
+            const { matches, usage } = await runFind(c2, helper, String(body.query ?? ""), String(body.tree ?? ""), String(body.url ?? ""), c2.signal);
             return { matches, usage };
           },
           async review(body) {
-            const c = ctx();
-            return runReview(c, pickHelperModel(c, cfg.helperModel), body, c.signal);
+            const c2 = ctx();
+            // This process owns the session, so its own inputs are the task; the extension's value is a fallback.
+            return runReview(c2, pickHelperModel(c2, cfg.helperModel), { ...body, task: sessionTask() || body.task }, c2.signal);
           },
-          toolProgress(p: ToolProgress) {
-            progress.get(p.requestId)?.(p.message);
+          onConfigSync(sync) {
+            if (sync.permissionMode) permissionMode = sync.permissionMode;
+            if (sync.javascriptTool !== undefined && (sync.javascriptTool === false) !== jsOff) {
+              jsOff = sync.javascriptTool === false;
+              applyToolState();
+            }
           },
-          onClientConnected() {
-            log.debug("client connected");
+          onStatusChange(st) {
+            updateFooter(st);
+            if (st.role === "offline" && st.error) notify(c, `pi-browser-bridge: ${st.error}`, "error");
           },
         },
       });
-      try {
-        await s.start();
-        server = s;
-        startError = null;
-      } catch (e: any) {
-        startError =
-          e?.code === "EADDRINUSE"
-            ? `Port ${cfg.port} is in use (another pi instance?). Use --browser-port.`
-            : e?.code === "EADDRNOTAVAIL"
-              ? `Address ${cfg.host} is not available on this machine. Check --browser-host / "host".`
-              : String(e?.message ?? e);
-        notify(c, `pi-browser-bridge: ${startError}`, "error");
-      }
+      cluster = cl;
+      await cl.start();
     }
 
     pi.on("session_start", async (_e, c) => {
       ctxRef = c;
       await startServer(c);
       applyToolState();
-      if (server && options.pairOnStart && (options.pairOnStart === "always" || !tokens.paired)) {
-        const { code } = tokens.createPairingCode();
+      cluster?.updateSession();
+      const st = cluster ? await cluster.getStatus() : null;
+      if (cluster?.isReady && options.pairOnStart && (options.pairOnStart === "always" || !st?.paired)) {
+        const { code } = await cluster.createPairingCode();
         notify(c, `Pairing code: ${code}  (valid 5 minutes). Enter it in the extension's side panel.`);
       }
-      server?.emit({ type: "hello", sessionId: sessionId(), model: currentModelId(), bridgeVersion: BRIDGE_VERSION, running: !c.isIdle() });
-      if (c.hasUI && !options.onNotify) c.ui.setStatus?.("browser", server ? `browser :${server.port}${tokens.paired ? "" : " (not paired)"}` : "browser off");
+      cluster?.emitEvent({ type: "hello", sessionId: sessionId(), model: currentModelId(), bridgeVersion: BRIDGE_VERSION, running: !c.isIdle() });
+      if (st) updateFooter(st);
     });
 
     pi.on("session_shutdown", async () => {
-      const s = server;
-      server = null;
+      const cl = cluster;
+      cluster = null;
       ctxRef = null;
       log.close();
-      if (s) await s.stop();
+      if (cl) await cl.stop();
     });
 
     function applyToolState() {
@@ -356,32 +384,37 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
     });
     pi.on("input", async (e, c) => {
       ctxRef = c;
-      if (e.source === "interactive") server?.emit({ type: "user_message", text: e.text, source: "terminal" });
+      rememberInput(e.text);
+      if (e.source === "interactive") cluster?.emitEvent({ type: "user_message", text: e.text, source: "terminal", sessionId: sessionId() });
       return { action: "continue" };
     });
     pi.on("agent_start", async (_e, c) => {
       ctxRef = c;
-      server?.emit({ type: "run_state", state: "started" });
+      cluster?.updateSession();
+      cluster?.emitEvent({ type: "run_state", state: "started", sessionId: sessionId() });
     });
-    pi.on("agent_end", async () => void server?.emit({ type: "run_state", state: "ended" }));
-    pi.on("agent_settled", async (e) => void server?.emit({ type: "run_state", state: "settled", aborted: e.aborted }));
+    pi.on("agent_end", async () => void cluster?.emitEvent({ type: "run_state", state: "ended", sessionId: sessionId() }));
+    pi.on("agent_settled", async (e) => {
+      cluster?.updateSession();
+      cluster?.emitEvent({ type: "run_state", state: "settled", aborted: e.aborted, sessionId: sessionId() });
+    });
     pi.on("message_update", async (e) => {
       const ev = e.assistantMessageEvent;
-      if (ev.type === "text_delta") server?.emit({ type: "assistant_delta", text: ev.delta });
+      if (ev.type === "text_delta") cluster?.emitEvent({ type: "assistant_delta", text: ev.delta, sessionId: sessionId() });
     });
     pi.on("message_end", async (e) => {
       const m: any = e.message;
       if (m?.role !== "assistant") return;
       const text = (m.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("");
       const thinking = (m.content ?? []).filter((c: any) => c.type === "thinking").map((c: any) => c.thinking ?? c.text ?? "").join("");
-      server?.emit({ type: "assistant_message", text, thinking: thinking || undefined });
-      if (m.stopReason === "error" && m.errorMessage) server?.emit({ type: "error", message: String(m.errorMessage) });
+      cluster?.emitEvent({ type: "assistant_message", text, thinking: thinking || undefined, sessionId: sessionId() });
+      if (m.stopReason === "error" && m.errorMessage) cluster?.emitEvent({ type: "error", message: String(m.errorMessage), sessionId: sessionId() });
     });
     pi.on("tool_execution_start", async (e) => {
-      server?.emit({ type: "tool_activity", phase: "start", toolCallId: e.toolCallId, toolName: e.toolName, summary: summarize(e.toolName, e.args) });
+      cluster?.emitEvent({ type: "tool_activity", phase: "start", toolCallId: e.toolCallId, toolName: e.toolName, summary: summarize(e.toolName, e.args), sessionId: sessionId() });
     });
     pi.on("tool_execution_end", async (e) => {
-      server?.emit({ type: "tool_activity", phase: "end", toolCallId: e.toolCallId, toolName: e.toolName, summary: "", isError: e.isError });
+      cluster?.emitEvent({ type: "tool_activity", phase: "end", toolCallId: e.toolCallId, toolName: e.toolName, summary: "", isError: e.isError, sessionId: sessionId() });
     });
 
     // ---- /browser command ---------------------------------------------------------------------------------------------------------
@@ -391,12 +424,14 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
         const [sub, arg] = args.trim().split(/\s+/);
         switch (sub || "status") {
           case "pair": {
-            const { code, expiresAt } = tokens.createPairingCode();
+            if (!cluster?.isReady) return void notify(c, "Browser bridge is not running.", "error");
+            const { code, expiresAt } = await cluster.createPairingCode();
             notify(c, `Pairing code: ${code}  (valid until ${new Date(expiresAt).toLocaleTimeString()}). Enter it in the extension's side panel.`);
             return;
           }
           case "revoke": {
-            const n = tokens.revoke(arg);
+            if (!cluster?.isReady) return void notify(c, "Browser bridge is not running.", "error");
+            const n = await cluster.revoke(arg);
             notify(c, n ? `Revoked ${n} paired browser(s).` : "No matching paired browser.");
             return;
           }
@@ -412,15 +447,18 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
             return;
           }
           default: {
-            const code = tokens.activeCode();
-            const devices = tokens.listDevices();
+            const st = cluster ? await cluster.getStatus() : null;
             const lines = [
-              server ? `Bridge listening on ${bridgeBaseUrl(server.host, server.port)}` : `Bridge not running${startError ? `: ${startError}` : ""}`,
-              ...(server && !isLoopbackHost(server.host) ? [`Accepted Host names: ${server.allowedHostNames.join(", ")}  (clear-text HTTP, use only over VPN/Tailscale/SSH tunnel)`] : []),
-              `Browser stream: ${server?.connected ? "connected" : "not connected"}`,
-              `Paired browsers: ${devices.length ? devices.map((d) => `${d.label} (${d.id})`).join(", ") : "none"}`,
+              st && st.role !== "offline"
+                ? `Bridge (${st.role}, ${st.peerCount} pi session(s)) on ${bridgeBaseUrl(st.host, st.actualPort)}`
+                : `Bridge not running${st?.error ? `: ${st.error}` : ""}`,
+              ...(st && st.role === "leader" && !isLoopbackHost(st.host)
+                ? [`Accepted Host names: ${cfg.allowedHosts.concat(["127.0.0.1", "localhost", st.host]).filter((v, i, a) => a.indexOf(v) === i).join(", ")}  (clear-text HTTP, use only over VPN/Tailscale/SSH tunnel)`]
+                : []),
+              `Browser stream: ${st?.browserConnected ? "connected" : "not connected"}`,
+              `Paired browsers: ${st?.devices.length ? st.devices.map((d) => `${d.label} (${d.id})`).join(", ") : "none"}`,
               `Tools: ${toolsOff ? "off" : "on"}  Mode: ${permissionMode}`,
-              code ? `Pairing code: ${code.code}` : "No pairing code active. Run /browser pair.",
+              st?.activeCode ? `Pairing code: ${st.activeCode.code}` : "No pairing code active. Run /browser pair.",
             ];
             notify(c, lines.join("\n"));
           }

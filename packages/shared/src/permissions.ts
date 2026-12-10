@@ -127,7 +127,7 @@ export interface Decision {
 }
 
 export interface DecideInput {
-  mode: "ask" | "plan" | "auto";
+  mode: "ask" | "plan" | "auto" | "allow";
   type: PermissionType | null;
   domain: string;
   category: DomainCategory;
@@ -148,6 +148,8 @@ export function decide(i: DecideInput): Decision {
     return once ? { action: "allow" } : { action: "ask", onceOnly: true };
   }
   if (i.category === "allowed" && (i.type === "READ_PAGE_CONTENT" || i.type === "NAVIGATE")) return { action: "allow" };
+  // "Always allow": act without asking and without the automatic-mode review. Blocked and always-ask domains still apply.
+  if (i.mode === "allow") return { action: "allow" };
   if (i.type === "PLAN_APPROVAL") return { action: "ask" };
   if (i.mode === "plan" && i.planDomains.includes(i.domain)) return { action: "allow" };
   if (i.mode === "auto") return { action: "allow" };

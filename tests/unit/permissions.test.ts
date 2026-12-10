@@ -37,6 +37,11 @@ describe("permissions", () => {
     expect(decide({ ...base, mode: "auto", type: "CLICK", domain: "a.com", category: "default" }).action).toBe("allow");
     expect(decide({ ...base, mode: "auto", type: "CLICK", domain: "bank.com", category: "always_ask" }).action).toBe("ask");
   });
+  it("allow mode allows everything but always_ask", () => {
+    expect(decide({ ...base, mode: "allow", type: "CLICK", domain: "a.com", category: "default" }).action).toBe("allow");
+    expect(decide({ ...base, mode: "allow", type: "PLAN_APPROVAL", domain: "a.com", category: "default" }).action).toBe("allow");
+    expect(decide({ ...base, mode: "allow", type: "CLICK", domain: "bank.com", category: "always_ask" }).action).toBe("ask");
+  });
   it("plan mode allows planned domains", () => {
     expect(decide({ ...base, mode: "plan", planDomains: ["a.com"], type: "CLICK", domain: "a.com", category: "default" }).action).toBe("allow");
     expect(decide({ ...base, mode: "plan", planDomains: ["a.com"], type: "CLICK", domain: "b.com", category: "default" }).action).toBe("ask");
