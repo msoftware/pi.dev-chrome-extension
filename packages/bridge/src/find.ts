@@ -31,6 +31,26 @@ export function pickHelperModel(ctx: ExtensionContext, configured?: string): Any
   return [...list].sort((a, b) => price(a) - price(b))[0] ?? active;
 }
 
+const supportsImage = (m: unknown) => {
+  const inp = (m as { input?: string[] }).input;
+  return !Array.isArray(inp) || inp.includes("image");
+};
+
+/** Like pickHelperModel, but restricted to vision-capable models, for calls that carry screenshots. */
+export function pickVisionHelperModel(ctx: ExtensionContext, configured?: string): AnyModel | undefined {
+  const all = ctx.modelRegistry.getAvailable().filter(supportsImage);
+  if (configured) {
+    const [prov, ...rest] = configured.split("/");
+    const hit = all.find((m) => m.provider === prov && m.id === rest.join("/"));
+    if (hit) return hit;
+  }
+  const active = ctx.model;
+  const pool = active && supportsImage(active) ? all.filter((m) => m.provider === active.provider) : all;
+  const list = (pool.length ? pool : all).filter((m) => (m as { type?: string }).type !== "image");
+  const price = (m: AnyModel) => (m.cost?.input ?? 0) + (m.cost?.output ?? 0);
+  return [...list].sort((a, b) => price(a) - price(b))[0] ?? (active && supportsImage(active) ? active : undefined);
+}
+
 export function parseMatches(text: string): FindMatch[] {
   const start = text.indexOf("[");
   const end = text.lastIndexOf("]");
@@ -60,22 +80,28 @@ export async function runFind(
   if (!helper) throw new Error("No model with configured credentials is available for find. Use read_page instead.");
   const auth = await ctx.modelRegistry.getApiKeyAndHeaders(helper);
   void auth;
-  const stream = ctx.modelRegistry.streamSimple(
-    helper,
-    {
-      systemPrompt: SYSTEM,
-      messages: [
-        {
-          role: "user",
-          content: [{ type: "text", text: `Find: ${query}\n\n${wrapPageContent(url, tree)}` }],
-          timestamp: Date.now(),
-        },
-      ],
-    },
-    { signal, maxTokens: 2000 },
-  );
-  const msg = await stream.result();
-  if (msg.stopReason === "error") throw new Error(msg.errorMessage ?? "Helper model failed");
+  let msg;
+  try {
+    const stream = ctx.modelRegistry.streamSimple(
+      helper,
+      {
+        systemPrompt: SYSTEM,
+        messages: [
+          {
+            role: "user",
+            content: [{ type: "text", text: `Find: ${query}\n\n${wrapPageContent(url, tree)}` }],
+            timestamp: Date.now(),
+          },
+        ],
+      },
+      { signal, maxTokens: 2000 },
+    );
+    msg = await stream.result();
+  } catch (e) {
+    // Fail safe: a broken helper model (e.g. provider 400/1210) must not crash pi.
+    throw new Error(`find helper model unavailable (${helper.provider}/${helper.id}): ${(e as Error).message}. Use read_page instead.`);
+  }
+  if (msg.stopReason === "error") throw new Error(`find helper model error: ${msg.errorMessage ?? "Helper model failed"}. Use read_page instead.`);
   const text = msg.content.filter((c) => c.type === "text").map((c) => (c as { text: string }).text).join("");
   return { matches: parseMatches(text), usage: msg.usage };
 }
@@ -102,17 +128,28 @@ export async function runReview(
   r: { task: string; action: string; tool: string; domain: string; screenshot?: string },
   signal?: AbortSignal,
 ): Promise<{ allow: boolean; reason?: string }> {
-  if (!helper) throw new Error("No helper model available");
+  if (!helper) return { allow: false, reason: "No vision-capable helper model available for safety review." };
   const content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = [
     { type: "text", text: `User task:\n${r.task || "(not available)"}\n\nPlanned action on ${r.domain}:\n${r.tool}: ${r.action}` },
   ];
   if (r.screenshot) content.push({ type: "image", data: r.screenshot, mimeType: "image/jpeg" });
-  const stream = ctx.modelRegistry.streamSimple(helper, { systemPrompt: REVIEW_SYSTEM, messages: [{ role: "user", content, timestamp: Date.now() }] }, { signal, maxTokens: 300 });
-  const msg = await stream.result();
-  if (msg.stopReason === "error") throw new Error(msg.errorMessage ?? "Helper model failed");
+  let msg;
+  try {
+    const stream = ctx.modelRegistry.streamSimple(helper, { systemPrompt: REVIEW_SYSTEM, messages: [{ role: "user", content, timestamp: Date.now() }] }, { signal, maxTokens: 300 });
+    msg = await stream.result();
+  } catch (e) {
+    // Fail closed: without a working reviewer, do not allow the action.
+    return { allow: false, reason: `Safety reviewer unavailable (${(e as Error).message}).` };
+  }
+  if (msg.stopReason === "error") return { allow: false, reason: `Safety reviewer error: ${msg.errorMessage ?? "Helper model failed"}.` };
   const out = msg.content.filter((c) => c.type === "text").map((c) => (c as { text: string }).text).join("");
   const m = /\{[\s\S]*\}/.exec(out);
-  if (!m) throw new Error("Unparseable review");
-  const j = JSON.parse(m[0]) as { allow?: boolean; reason?: string };
+  if (!m) return { allow: false, reason: "Safety reviewer returned an unparseable response." };
+  let j: { allow?: boolean; reason?: string };
+  try {
+    j = JSON.parse(m[0]) as { allow?: boolean; reason?: string };
+  } catch {
+    return { allow: false, reason: "Safety reviewer returned invalid JSON." };
+  }
   return { allow: j.allow !== false, reason: j.reason };
 }

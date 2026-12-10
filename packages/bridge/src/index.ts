@@ -26,7 +26,7 @@ import {
   type ToolResult,
 } from "@pi-browser/shared";
 import { resolveConfig, type ResolvedConfig } from "./config";
-import { formatMatches, pickHelperModel, runFind, runReview } from "./find";
+import { formatMatches, pickHelperModel, pickVisionHelperModel, runFind, runReview } from "./find";
 import { Logger } from "./logger";
 import { BridgeServer, HttpError } from "./server";
 import { TokenStore } from "./token-store";
@@ -295,7 +295,7 @@ export function createBridgeExtension(options: BridgeOptions = {}): ExtensionFac
           },
           async review(body) {
             const c = ctx();
-            return runReview(c, pickHelperModel(c, cfg.helperModel), body, c.signal);
+            return runReview(c, pickVisionHelperModel(c, cfg.helperModel), body, c.signal);
           },
           toolProgress(p: ToolProgress) {
             progress.get(p.requestId)?.(p.message);
